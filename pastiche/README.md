@@ -90,12 +90,14 @@ four times, not a claim about how well you know it now — `seen:` is what drive
 On Claude Code 2.1.287 or later, pastiche also loads a mod, code that runs inside Claude
 Code. It does two things.
 
-It holds the vocabulary back until the first prompt with a reader. A session driven by
-`/loop` or a routine, or a headless `claude -p` or Agent SDK run, never carries the terms
-and never counts as having been shown them, so a night of unattended loops or a script's
-probes does not rotate your due list. In a session you started and then left on a loop, each
-scheduled turn carries one line telling the model that nobody is reading and nothing should
-be written.
+It holds the vocabulary back until the first prompt you type, at the terminal or through
+Remote Control. A session driven by `/loop` or a routine, or a headless `claude -p` or Agent
+SDK run, never carries the terms and never counts as having been shown them, so a night of
+unattended loops or a script's probes does not rotate your due list. A background task's
+notification or another session's message does not count as you either. In a session you
+started and then left on a loop, each scheduled turn carries one line telling the model that
+nobody is reading and nothing should be written, and the next prompt you type carries one
+line lifting it.
 
 It draws the due terms above the prompt, in the terminal and the desktop app, for the rest
 of the session. Collapse it with ctrl+x ctrl+a. Seeing a term there does not count as
@@ -107,7 +109,9 @@ the `SessionStart` hook injects the vocabulary when the session starts, as befor
 ## Commands
 
 Paths are relative to the plugin root — `~/.claude/plugins/cache/enfurbish/pastiche/<version>/`
-when installed, or `pastiche/` in a checkout.
+when installed, or `pastiche/` in a checkout. A session that outlives an update still holds
+the old version's path; run from an old cache folder, the CLI runs the installed copy instead
+and says so on stderr.
 
 ```bash
 bun run lib/pastiche.ts                            # what's due now
@@ -118,6 +122,7 @@ bun run lib/pastiche.ts --add km "ទឹក (teuk) — water" "family, food"
 bun run lib/pastiche.ts --add km - "rf, hardware"  # ...or several, one per stdin line
 bun run lib/pastiche.ts --add es -                 # a line ending "[concurrency]" is tagged alone
 bun run lib/pastiche.ts --tag "teuk" "family, food"   # set its subject; dropping a stored part takes --replace
+bun run lib/pastiche.ts --gloss "teuk" "juice"     # add a second sense; --replace swaps the gloss
 bun run lib/pastiche.ts --correct es "costa" "cuesta" "costar is o→ue, stressed forms only"
 bun run lib/pastiche.ts --dedupe                   # merge each term's copies into one line
 bun run lib/pastiche.ts --path                     # resolved ledger path
@@ -153,7 +158,9 @@ how many there are. The refusal it replaced cost three or four round trips per s
 (`--add`, read the existing line, `--seen`) to reach the same write. A subject passed with the
 repeat tags an untagged term (`; tagged`) and adds its new parts to a tagged one (`; subj
 +dataviz`), never dropping a stored part; `--tag --replace` is how a subject narrows. The
-gloss stays as stored. `exists:` remains for the
+gloss stays as stored, because a reworded gloss is not a new meaning and nothing but the
+session can tell the two apart. When the repeat's gloss differs from the stored one, the
+dupe line names the `--gloss` call that would add it as a second sense. `exists:` remains for the
 one case with nothing to restamp: the body is in the file, but under a different language or
 inside another term's gloss.
 

@@ -116,7 +116,7 @@ if (import.meta.main) {
     const pluginRoot = process.env.CLAUDE_PLUGIN_ROOT || join(import.meta.dir, "..");
     const payload = readPayload();
     const sessionId = typeof payload.session_id === "string" ? payload.session_id : null;
-    // The mod's call, made on the first prompt that is not a schedule's: the
+    // The mod's call, made on the first prompt the user typed: the
     // vocabulary as data, `{}` with nothing to teach.
     if (process.argv.includes("--vocabulary")) {
       process.stdout.write(JSON.stringify(buildOutput(pluginRoot, sessionId) ?? {}) + "\n");

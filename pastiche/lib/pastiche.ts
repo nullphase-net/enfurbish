@@ -282,6 +282,49 @@ export function tag(text: string, needle: string, subject: string): string {
     .join("\n");
 }
 
+/**
+ * Add `sense` to the gloss on every line of the term `needle` names, or with `replace`
+ * swap the gloss for it. The head stays, so `termKey` and the dormancy count do too.
+ *
+ * A repeat `--add` keeps the stored gloss: a reworded gloss is not a new sense and the
+ * code cannot tell them apart, so a second sense takes this explicit act (owner's call,
+ * 2026-11-09). Until it existed a term used as a crawler stayed glossed "tracker", and
+ * the prompt's false-friend rule then argued against the very use the session made.
+ */
+export function gloss(text: string, needle: string, sense: string, replace = false): string {
+  const hit = new Set(matchingLines(text, needle));
+  return text
+    .split("\n")
+    .map(l => {
+      if (!hit.has(l)) return l;
+      const [first, ...rest] = l.split(" | ");
+      const code = CODE.exec(first)![0];
+      const body = first.slice(code.length);
+      const was = glossOf(body);
+      const next = replace || !was ? sense
+        : was.toLowerCase().includes(sense.toLowerCase()) ? was : `${was}; ${sense}`;
+      return [`${code}${headOf(body)} — ${next}`, ...rest].join(" | ");
+    })
+    .join("\n");
+}
+
+/**
+ * A gloss's senses, for telling a second sense from a rewording: lowercased, parentheticals
+ * dropped, split at `;` `,` `/` and " or ", a leading article cut. Each part earned its
+ * place on the 1538-add replay: without the article cut 57 fired, without the split 246,
+ * keeping parentheticals 346; cutting a leading "also" changed nothing.
+ */
+function senses(gloss: string): string[] {
+  return gloss.toLowerCase().replace(/\([^)]*\)/g, "").split(/[;,/]| or /)
+    .map(s => s.trim().replace(/^(the|a|an|to) /, "")).filter(Boolean);
+}
+
+/** A term's gloss: its text after the first ` — `, "" when it has none. */
+function glossOf(body: string): string {
+  const i = body.indexOf(" — ");
+  return i < 0 ? "" : body.slice(i + 3).trim();
+}
+
 /** A subject's comma-separated parts, trimmed: what `dedupe` unions and `--tag` will not drop unasked. */
 export function subjectParts(subject: string): string[] {
   return subject.split(",").map(s => s.trim()).filter(Boolean);
@@ -529,6 +572,7 @@ Write the ledger with these, never by editing the file — they own the format:
   bun run $P --add <code> - [subject]        # ...or several, one per stdin line;
                                              #   "el hilo — thread [concurrency]" tags that line alone
   bun run $P --tag "<term>" "<subject>"      # set a term's subject; dropping a stored part takes --replace
+  bun run $P --gloss "<term>" "<sense>"      # add a sense its gloss lacks; --replace swaps the gloss
   bun run $P --correct <code> "<wrong>" "<right>" "<rule>"   # they corrected you`;
 }
 
@@ -634,6 +678,9 @@ const USAGE = `usage: pastiche.ts [--due <n>]
        --tag "<term>" "<subject>" [--replace]
                                     set what an existing term is about; a subject
                                     that drops a stored part takes --replace
+       --gloss "<term>" "<sense>" [--replace]
+                                    add a sense the gloss lacks; --replace
+                                    swaps the gloss for it
        --correct <code> "<wrong>" "<right>" "<rule>"
        --dedupe                     merge each term's copies into one line
        --path`;
@@ -719,6 +766,16 @@ export function main(
       return out(`  have: ${hits[0].slice(2)}`), 0;
     }
     return edit(tag, "tagged", args[2], l => parseLedger(l)[0]?.subject ?? "");
+  }
+  if (flag === "--gloss") {
+    if (!args[2] || args.slice(1, 3).includes("--replace")) return usage();
+    // ` | ` separates a line's fields: a gloss holding one would split the line.
+    if (/ \| |\n/.test(args[2])) return out(`refused ${JSON.stringify(args[2])}: " | " separates the ledger's fields`), 0;
+    const replace = args[3] === "--replace";
+    return edit(
+      (t, n, s) => gloss(t, n, s, replace), replace ? "reglossed" : "glossed", args[2],
+      replace ? l => glossOf(parseLedger(l)[0]?.term ?? "") : undefined,
+    );
   }
 
   if (flag === "--dedupe") {
@@ -820,6 +877,17 @@ export function main(
           // Whole: the stamp is at the end, and 305 of 668 real lines ran past a 96-char cut.
           `  have: ${restampLines(hits[0], hits, date, merged).slice(2)}`,
         );
+        // The gloss stays as stored, and a bare `dupe … restamped` hid that from three
+        // sessions in a row that had used a second sense. Only the session can tell a
+        // sense from a rewording, so the line names the act instead of taking it, and
+        // only when no sense is shared: replayed over 1538 past repeat adds, comparing
+        // whole glosses fired on 729, nearly all rewordings; this fires on 32.
+        const mine = senses(glossOf(b));
+        const shares = (l: string) => senses(glossOf(parseLedger(l)[0].term))
+          .some(s => mine.some(m => m.includes(s) || s.includes(m)));
+        if (mine.length && !hits.some(shares)) {
+          dupes.push(`  gloss kept; if yours is another sense, not a rewording: --gloss ${JSON.stringify(`${code}: ${termKey(b)}`)} ${JSON.stringify(glossOf(b))}`);
+        }
         text = after;
         continue;
       }
@@ -863,4 +931,42 @@ export function main(
   return 0;
 }
 
-if (import.meta.main) process.exit(main(process.argv.slice(2)));
+/**
+ * The installed copy of this plugin, when `root` is another cached version of it; else null.
+ *
+ * A session renders `P=` from the version folder it started on, `/reload-plugins` fires no
+ * SessionStart, and an update leaves the old folders on disk, so a session that outlived an
+ * update kept writing the ledger with the old code (seen 2026-11-09: `--add` from 0.14.0 after
+ * 0.14.1 shipped). Null unless `root` sits in `<plugins>/cache/<market>/<name>/<version>` and
+ * every install record of `<name>@<market>` names one other folder that holds this file.
+ */
+export function installedCopy(root: string): string | null {
+  const m = /^(.*\/plugins)\/cache\/([^/]+)\/([^/]+)\/[^/]+$/.exec(root);
+  if (!m) return null;
+  try {
+    const raw = JSON.parse(readFileSync(join(m[1], "installed_plugins.json"), "utf8"));
+    const recs = raw?.plugins?.[`${m[3]}@${m[2]}`];
+    const paths = [...new Set((Array.isArray(recs) ? recs : []).map(r => r?.installPath))];
+    const [only] = paths;
+    return paths.length === 1 && typeof only === "string" && only !== root &&
+      existsSync(join(only, "lib", "pastiche.ts")) ? only : null;
+  } catch {
+    return null;
+  }
+}
+
+if (import.meta.main) {
+  const root = join(import.meta.dir, "..");
+  // The env guard stops a loop where `root` and `installPath` name one folder two ways.
+  const fwd = process.env.PASTICHE_FORWARDED ? null : installedCopy(root);
+  if (fwd) {
+    const lib = join(fwd, "lib", "pastiche.ts");
+    process.stderr.write(`pastiche: ${root} is not the installed copy; ran ${lib} — use it as P\n`);
+    const r = Bun.spawnSync([process.execPath, lib, ...process.argv.slice(2)], {
+      stdin: "inherit", stdout: "inherit", stderr: "inherit",
+      env: { ...process.env, PASTICHE_FORWARDED: "1" },
+    });
+    process.exit(r.exitCode ?? 1);
+  }
+  process.exit(main(process.argv.slice(2)));
+}

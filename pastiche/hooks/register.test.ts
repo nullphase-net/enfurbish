@@ -1,13 +1,16 @@
 import { expect, test } from 'claude-code/testing'
 import type { On, RenderElement } from 'claude-code'
 
-import { NO_READER } from './register'
+import { NO_READER, READER_BACK } from './register'
 
 const VOCAB = { context: 'VOCAB', terms: ['es: la red — network', 'km: ទឹក (teuk) — water'] }
 
 const typed = { text: 'hi', wait: false, origin: { kind: 'composer' } } as const
+const phone = { text: 'hi', wait: false, origin: { kind: 'bridge' } } as const
 const tick = { text: 'say tick', wait: false, origin: { kind: 'scheduled-trigger' } } as const
 const headless = { text: 'probe', wait: false, origin: { kind: 'sdk' } } as const
+const notice = { text: 'task done', wait: false, origin: { kind: 'task-notification' } } as const
+const synthetic = { text: 'Tool loaded.', wait: false, origin: { kind: 'unclassified' } } as const
 
 const BAND = {
   plugin: 'pastiche',
@@ -93,6 +96,51 @@ test('a compaction owes the vocabulary to the next typed prompt, not to a tick',
   await $.prompt.submit(tick)
   await $.prompt.submit(typed)
   expect(contexts).toEqual([['VOCAB'], undefined, ['VOCAB']])
+  expect(runs.length).toBe(2)
+})
+
+// A loop's ticks muted the brief, and every typed prompt after carried no pastiche
+// line, so the suppression stayed the newest one with the user back at the keyboard.
+test('the first typed prompt after a no-reader line lifts it, once', async ($, on) => {
+  const { runs, contexts } = engine(on)
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await $.prompt.submit(tick)
+  await $.prompt.submit(tick)
+  await $.prompt.submit(typed)
+  await $.prompt.submit(typed)
+  await $.prompt.submit(tick)
+  await $.prompt.submit(phone)
+  expect(contexts).toEqual([['VOCAB'], [NO_READER], [NO_READER], [READER_BACK], undefined, [NO_READER], [READER_BACK]])
+  expect(runs.length).toBe(1)
+})
+
+// A loop's background-task notification and a synthetic turn each took the full brief
+// and counted as a showing while nobody read. Neither attests a reader, so neither
+// settles the debt nor lifts a no-reader line; both pass through untouched.
+test('a notification or an unclassified turn neither takes the vocabulary nor lifts a no-reader line', async ($, on) => {
+  const { runs, contexts } = engine(on)
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(notice)
+  await $.prompt.submit(synthetic)
+  expect(runs.length).toBe(0)
+  await $.prompt.submit(phone)
+  await $.prompt.submit(tick)
+  await $.prompt.submit(notice)
+  await $.prompt.submit(synthetic)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([undefined, undefined, ['VOCAB'], [NO_READER], undefined, undefined, [READER_BACK]])
+  expect(runs.length).toBe(1)
+})
+
+test('a compaction after a no-reader line owes the full vocabulary, not the lifting line', async ($, on) => {
+  const { runs, contexts } = engine(on)
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await $.prompt.submit(tick)
+  await $.classic.SessionStart({ source: 'compact' })
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], [NO_READER], ['VOCAB']])
   expect(runs.length).toBe(2)
 })
 

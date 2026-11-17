@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  DORMANT_AFTER, main, parseLedger, recordSurfaced, stalest, today, type Config, type Surfaced,
+  DORMANT_AFTER, installedCopy, main, parseLedger, recordSurfaced, stalest, today, type Config, type Surfaced,
 } from "../lib/pastiche";
 
 const NOW = today();
@@ -757,6 +758,157 @@ describe("--add duplicate detection", () => {
     const text = readFileSync(c.ledger, "utf8");
     expect(text).toContain("el hilo — thread");
     expect(text).toContain(`la red — network | 2026-02-01 | ✓ | seen: ${NOW}`);
+  });
+
+  // The gloss stays as stored, and three sessions read `dupe … restamped` without
+  // seeing that the sense they had used was not on disk.
+  test("a repeat sharing no sense with the stored gloss names --gloss, and writes no gloss", () => {
+    for (const sense of ["fishing net", "fishing net (not a network)"]) {
+      const c = fixture(SEED);
+      const out: string[] = [];
+      main(["--add", "es", `la red — ${sense}`], c, s => void out.push(s));
+      expect(out.at(-1)).toBe(`  gloss kept; if yours is another sense, not a rewording: --gloss "es: la red" ${JSON.stringify(sense)}`);
+      expect(readFileSync(c.ledger, "utf8")).toContain("la red — network |");
+    }
+  });
+
+  // Whole-gloss containment fired on 729 of 1538 past repeat adds, nearly all rewordings.
+  test("a repeat sharing a sense with the stored gloss names nothing", () => {
+    const cases: [string, string][] = [
+      [SEED, "la red — Network"],
+      [SEED, "la red — the network, a mesh of hosts"],
+      [SEED, "la red — net, fishing net"],
+      [SEED, "la red"],
+      ["- es: la cola — the queue | 2026-02-01 | seen: 2026-02-01\n", "la cola — queue of jobs"],
+    ];
+    for (const [seed, body] of cases) {
+      const out: string[] = [];
+      main(["--add", "es", body], fixture(seed), s => void out.push(s));
+      expect(out.some(l => l.includes("--gloss"))).toBe(false);
+    }
+  });
+});
+
+describe("--gloss", () => {
+  const TRACKER = "- es: el rastreador — tracker (follows you; GPS) | 2026-09-01 | subj: privacy | seen: 2026-09-02\n";
+
+  test("adds a sense to the gloss, keeping the head, the fields and the stamp", () => {
+    const c = fixture(SEED + TRACKER);
+    const out: string[] = [];
+    expect(main(["--gloss", "el rastreador", "web crawler"], c, s => void out.push(s))).toBe(0);
+    const line = "es: el rastreador — tracker (follows you; GPS); web crawler | 2026-09-01 | subj: privacy | seen: 2026-09-02";
+    expect(readFileSync(c.ledger, "utf8")).toBe(`${SEED}- ${line}\n`);
+    expect(out).toEqual(['glossed "el rastreador" -> web crawler', `  now: ${line}`]);
+  });
+
+  test("--replace swaps the gloss and says what it replaced", () => {
+    const c = fixture(SEED + TRACKER);
+    const out: string[] = [];
+    main(["--gloss", "el rastreador", "crawler", "--replace"], c, s => void out.push(s));
+    expect(out).toEqual([
+      'reglossed "el rastreador" -> crawler',
+      "  was: tracker (follows you; GPS)",
+      "  now: es: el rastreador — crawler | 2026-09-01 | subj: privacy | seen: 2026-09-02",
+    ]);
+  });
+
+  test("a sense the gloss already holds is reported current and writes nothing", () => {
+    const c = fixture(SEED + TRACKER);
+    const out: string[] = [];
+    main(["--gloss", "el rastreador", "gps"], c, s => void out.push(s));
+    expect(out[0]).toBe('already current: "el rastreador" -> gps');
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED + TRACKER);
+  });
+
+  // The sidecar keys on termKey, so a gloss that moved the head would orphan its count.
+  test("a Khmer term keeps its romanization and stays the same term", () => {
+    const c = fixture(SEED);
+    main(["--gloss", "teuk", "liquid, juice"], c, () => {});
+    const [e] = parseLedger(readFileSync(c.ledger, "utf8"));
+    expect(e.term).toBe("ទឹក (teuk) — water; liquid, juice");
+    expect(e.line).toEndWith("| 2026-01-01 | seen: 2026-01-01");
+  });
+
+  test("moves every copy of the term and no other", () => {
+    const c = fixture("- es: la red — network | 2026-02-01 | seen: 2026-02-01\n" +
+      "- es: la redirección — redirect | 2026-02-02 | seen: 2026-02-02\n" +
+      "- es: la red — the net | 2026-02-03 | seen: 2026-02-03\n");
+    main(["--gloss", "la red", "fishing net"], c, () => {});
+    expect(readFileSync(c.ledger, "utf8")).toBe("- es: la red — network; fishing net | 2026-02-01 | seen: 2026-02-01\n" +
+      "- es: la redirección — redirect | 2026-02-02 | seen: 2026-02-02\n" +
+      "- es: la red — the net; fishing net | 2026-02-03 | seen: 2026-02-03\n");
+  });
+
+  test("a gloss holding the field separator is refused and writes nothing", () => {
+    const c = fixture(SEED);
+    const out: string[] = [];
+    expect(main(["--gloss", "la red", "net | web"], c, s => void out.push(s))).toBe(0);
+    expect(out[0]).toStartWith('refused "net | web"');
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
+  });
+
+  test("a missing gloss, or --replace anywhere but last, is arg misuse", () => {
+    const c = fixture(SEED);
+    expect(main(["--gloss", "la red"], c, () => {})).toBe(2);
+    expect(main(["--gloss", "la red", "--replace", "web"], c, () => {})).toBe(2);
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
+  });
+
+  test("no match exits 0, says so and writes nothing", () => {
+    const c = fixture(SEED);
+    const out: string[] = [];
+    expect(main(["--gloss", "nonesuch", "web"], c, s => void out.push(s))).toBe(0);
+    expect(out[0]).toContain("no match");
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
+  });
+});
+
+// A session renders P= from the version folder it started on, and an update leaves
+// that folder on disk: the old code kept writing the ledger after a release shipped.
+describe("a cached copy that is not the installed one", () => {
+  // `<tmp>/plugins/cache/mkt/pastiche/{0.1.0,0.2.0}`, each lib a stub that says which ran;
+  // `install` writes installed_plugins.json's records for pastiche@mkt.
+  function plugins() {
+    const base = join(mkdtempSync(join(tmpdir(), "pastiche-fwd-")), "plugins");
+    const at = (v: string) => join(base, "cache", "mkt", "pastiche", v);
+    for (const v of ["0.1.0", "0.2.0"]) {
+      mkdirSync(join(at(v), "lib"), { recursive: true });
+      writeFileSync(join(at(v), "lib", "pastiche.ts"), `console.log("ran ${v}", ...process.argv.slice(2));\n`);
+    }
+    const install = (...paths: string[]) => writeFileSync(join(base, "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { "pastiche@mkt": paths.map(installPath => ({ scope: "user", installPath })) } }));
+    return { base, at, install };
+  }
+
+  test("names the installed folder from an older one, and nothing from the installed one", () => {
+    const q = plugins();
+    q.install(q.at("0.2.0"));
+    expect(installedCopy(q.at("0.1.0"))).toBe(q.at("0.2.0"));
+    expect(installedCopy(q.at("0.2.0"))).toBeNull();
+  });
+
+  test("names nothing outside a plugin cache, or when the records disagree, or the folder is gone", () => {
+    expect(installedCopy(join(import.meta.dir, ".."))).toBeNull();
+    const q = plugins();
+    q.install(q.at("0.2.0"), q.at("0.3.0"));
+    expect(installedCopy(q.at("0.1.0"))).toBeNull();
+    q.install(q.at("0.9.0"));
+    expect(installedCopy(q.at("0.1.0"))).toBeNull();
+    writeFileSync(join(q.base, "installed_plugins.json"), "{not json");
+    expect(installedCopy(q.at("0.1.0"))).toBeNull();
+  });
+
+  test("run from an older folder, the CLI runs the installed copy with the same args", () => {
+    const q = plugins();
+    q.install(q.at("0.2.0"));
+    copyFileSync(join(import.meta.dir, "..", "lib", "pastiche.ts"), join(q.at("0.1.0"), "lib", "pastiche.ts"));
+    const run = (env: Record<string, string>) => spawnSync(process.execPath,
+      [join(q.at("0.1.0"), "lib", "pastiche.ts"), "--path"],
+      { encoding: "utf8", env: { ...process.env, PASTICHE_FORWARDED: "", ...env } });
+    const r = run({});
+    expect(r.stdout).toBe("ran 0.2.0 --path\n");
+    expect(r.stderr).toContain(join(q.at("0.2.0"), "lib", "pastiche.ts"));
+    expect(run({ PASTICHE_FORWARDED: "1", PASTICHE_DIR: q.base }).stdout).toBe(`${join(q.base, "ledger.md")}\n`);
   });
 });
 

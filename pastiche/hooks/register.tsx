@@ -4,14 +4,20 @@ import type { Register } from 'claude-code'
 import type { PasticheVocabulary } from '../types'
 
 // Owed: the context lacks the vocabulary, so the next prompt with a reader
-// gets it. Given: the context has it. None: nothing to teach.
+// gets it. Given: the context has it. Muted: it has it, and the newest pastiche
+// line says nobody reads. None: nothing to teach.
 // Terms: the due list the last given prompt carried, for the band.
 const vocabulary = atom({ plugin: 'pastiche', key: 'vocabulary' } as const, 'owed' as PasticheVocabulary)
 const terms = atom({ plugin: 'pastiche', key: 'terms' } as const, [] as readonly string[])
 
 export const NO_READER =
   'pastiche: nobody reads this turn as it happens (a /loop, a routine, or a `claude -p` or SDK run). ' +
-  'Weave in no vocabulary and run no pastiche writes this turn.'
+  'Weave in no vocabulary and run no pastiche writes this turn, unless the user writes to you during it.'
+
+// Without it the suppression stayed the newest pastiche line through every typed
+// prompt after a loop, and seven of eight attended replies in one session wove nothing.
+export const READER_BACK =
+  'pastiche: the user typed this prompt, so someone reads again. The vocabulary brief earlier in this context applies from this turn on.'
 
 export const register: Register = on => {
   // Every SessionStart (startup, resume, clear, compact) leaves a context without
@@ -27,7 +33,17 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const state = await read($, vocabulary)
     if (e.origin.kind === 'scheduled-trigger' || e.origin.kind === 'sdk') {
-      return state === 'given' ? next({ ...e, context: [...(e.context ?? []), NO_READER] }) : next(e)
+      if (state !== 'given' && state !== 'muted') return next(e)
+      await update($, vocabulary, () => 'muted')
+      return next({ ...e, context: [...(e.context ?? []), NO_READER] })
+    }
+    // Only the user at a keyboard or a phone attests a reader. A task's notification, a
+    // peer or an unclassified synthetic turn attests nobody: in a loop such turns took the
+    // full brief and counted as a showing, with the operator asleep.
+    if (e.origin.kind !== 'composer' && e.origin.kind !== 'bridge') return next(e)
+    if (state === 'muted') {
+      await update($, vocabulary, () => 'given')
+      return next({ ...e, context: [...(e.context ?? []), READER_BACK] })
     }
     if (state !== 'owed') return next(e)
     const run = await $.process.run(
