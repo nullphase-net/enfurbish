@@ -307,6 +307,15 @@ describe("buildContext", () => {
     expect(off).not.toContain("no reason to withhold it");
   });
 
+  // Sessions taught a term, then ran --add, and on a dupe picked no other (439846-e8a).
+  test("asks for --add before teaching, and says a dupe spends none of the budget", () => {
+    const on = buildContext({ cfg, due: [], notes: "", pluginRoot: "/p" });
+    expect(on).toContain("Run --add on a term before you teach it");
+    expect(on).toContain("spent none of this budget, so pick another");
+    const off = buildContext({ cfg: { ...cfg, fresh: 0 }, due: [], notes: "", pluginRoot: "/p" });
+    expect(off).not.toContain("before you teach it");
+  });
+
   // The recap kept coming out km+es because "bilingual" reads as "the two
   // languages I'm learning". The prompt has to name English explicitly.
   test("pins the recap to target-language + English", () => {
@@ -496,6 +505,19 @@ describe("subject tags", () => {
     expect(ctx).not.toContain("la red — network  []");
     // The text has to describe the output it sits beside.
     expect(ctx).not.toContain("no bracket");
+  });
+
+  // The list sorts by rotation; `last used` alone read as unsorted.
+  test("buildContext names the rotation date a due item sorts by, when it passed the last use", () => {
+    const cfg = { ledger: "/tmp/l.md", languages: [{ code: "es", name: "Spanish", domains: "tech" }], due: 5, fresh: 2 };
+    const due = parseLedger(
+      "- es: la tierra — ground | 2026-02-01 | seen: 2026-02-01\n" +
+      "- es: la red — network | 2026-02-01 | seen: 2026-02-02\n",
+    );
+    const surfaced = { "es\tla tierra": { at: "2026-03-01", sessions: [] }, "es\tla red": { at: "2026-02-02", sessions: ["s"] } };
+    const ctx = buildContext({ cfg, due, surfaced, notes: "", pluginRoot: "/p" });
+    expect(ctx).toContain("- es: la tierra — ground  [untagged]  [last used 2026-02-01, rotated 2026-03-01]");
+    expect(ctx).toContain("- es: la red — network  [untagged]  [last used 2026-02-02]\n");
   });
 });
 

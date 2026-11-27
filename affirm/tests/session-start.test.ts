@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -214,6 +214,38 @@ test("supersededNote says whether marketplace.json pins the checkout's version",
     `Tag it, pin the tag and push, then ${update} and /reload-plugins. Before the push, update answers "already at the latest version".`);
   const between = manifests("affirm", "0.1.0", "0.3.0", "affirm-v0.2.0");
   expect(supersededNote(between.pluginRoot, between.projectDir)).not.toContain("already at the latest");
+});
+
+// A release cut but never pushed read as released for six days: the note read only the
+// local pin. origin/main's catalog, read offline, names that state.
+test("supersededNote names a pin that origin/main does not carry yet", () => {
+  const { pluginRoot, projectDir } = manifests("affirm", "0.1.0", "0.2.0", "affirm-v0.1.0");
+  const git = (cwd: string, ...a: string[]) =>
+    spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { encoding: "utf8" });
+  const remote = mkdtempSync(join(tmpdir(), "superseded-remote-"));
+  git(remote, "init", "-q", "--bare", "-b", "main");
+  git(projectDir, "init", "-q", "-b", "main");
+  git(projectDir, "add", "-A");
+  git(projectDir, "commit", "-qm", "pin 0.1.0");
+  git(projectDir, "remote", "add", "origin", remote);
+  git(projectDir, "push", "-q", "origin", "main");
+  writeFileSync(join(projectDir, ".claude-plugin", "marketplace.json"),
+    JSON.stringify({ plugins: [{ name: "affirm", source: { source: "git-subdir", ref: "affirm-v0.2.0" } }] }));
+  const update = "`claude plugin update affirm@mkt`";
+  expect(supersededNote(pluginRoot, projectDir)).toBe(
+    "affirm 0.1.0 is running, but this checkout has 0.2.0, pinned as affirm-v0.2.0 here, but origin/main pins affirm-v0.1.0. " +
+    `Push main and the tag, then ${update} and /reload-plugins.`);
+  git(projectDir, "commit", "-qam", "pin 0.2.0");
+  git(projectDir, "push", "-q", "origin", "main");
+  expect(supersededNote(pluginRoot, projectDir)).toContain(`pinned as affirm-v0.2.0. Run ${update}`);
+  // A catalog on origin/main that does not parse to a plugin list: the local wording, no throw.
+  const catalog = join(projectDir, ".claude-plugin", "marketplace.json");
+  const pinned = readFileSync(catalog, "utf8");
+  writeFileSync(catalog, "{}");
+  git(projectDir, "commit", "-qam", "catalog without plugins");
+  git(projectDir, "push", "-q", "origin", "main");
+  writeFileSync(catalog, pinned);
+  expect(supersededNote(pluginRoot, projectDir)).toContain(`pinned as affirm-v0.2.0. Run ${update}`);
 });
 
 test("hook emits the note on both channels beside the banner", () => {

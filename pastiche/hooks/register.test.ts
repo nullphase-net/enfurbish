@@ -1,7 +1,7 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import type { On, RenderElement } from 'claude-code'
 
-import { NO_READER, READER_BACK } from './register'
+import { NO_READER, READER_BACK, REMIND_AFTER_MS, reminder } from './register'
 
 const VOCAB = { context: 'VOCAB', terms: ['es: la red — network', 'km: ទឹក (teuk) — water'] }
 
@@ -16,7 +16,7 @@ const BAND = {
   plugin: 'pastiche',
   component: 'AbovePrompt',
   props: {
-    hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 80,
+    hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80,
     scroll: { offset: 0, bodyRows: 10 }, view: {},
   },
 } as const
@@ -26,6 +26,7 @@ function engine(on: On, child: { exitCode: number; out: unknown } = { exitCode: 
   const runs: (readonly string[])[] = []
   const contexts: (readonly string[] | undefined)[] = []
   const flags: unknown[] = []
+  const clock = mock.clock(on)
   on('classic.SessionStart', async ($, e) => {
     flags.push((e as { pastiche_deferred?: unknown }).pastiche_deferred)
     return {}
@@ -48,7 +49,7 @@ function engine(on: On, child: { exitCode: number; out: unknown } = { exitCode: 
     const { Text } = $.ui.resolve(e)
     return h(Text, {}, 'engine') as RenderElement
   })
-  return { runs, contexts, flags }
+  return { runs, contexts, flags, clock }
 }
 
 test('SessionStart tells the settings hook beneath to leave the vocabulary to the mod', async ($, on) => {
@@ -142,6 +143,70 @@ test('a compaction after a no-reader line owes the full vocabulary, not the lift
   await $.prompt.submit(typed)
   expect(contexts).toEqual([['VOCAB'], [NO_READER], ['VOCAB']])
   expect(runs.length).toBe(2)
+})
+
+const MIN = 60_000
+const REMIND = reminder(VOCAB.terms)
+
+test('a typed prompt an hour after the last pastiche line names the due terms, once an hour', async ($, on) => {
+  const { runs, contexts, clock } = engine(on)
+  expect(REMIND).toContain('Due at this session\'s brief: es: la red, km: ទឹក (teuk). ')
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await clock.advance(REMIND_AFTER_MS - MIN)
+  await $.prompt.submit(typed)
+  await clock.advance(MIN)
+  await $.prompt.submit(phone)
+  await clock.advance(30 * MIN)
+  await $.prompt.submit(typed)
+  await clock.advance(30 * MIN)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], undefined, [REMIND], undefined, [REMIND]])
+  expect(runs.length).toBe(1)
+})
+
+test('only a reader is reminded, and a lifted no-reader line restarts the hour', async ($, on) => {
+  const { contexts, clock } = engine(on)
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await clock.advance(2 * REMIND_AFTER_MS)
+  await $.prompt.submit(notice)
+  await $.prompt.submit(synthetic)
+  await $.prompt.submit(tick)
+  await $.prompt.submit(typed)
+  await clock.advance(REMIND_AFTER_MS - MIN)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], undefined, undefined, [NO_READER], [READER_BACK], undefined])
+})
+
+test('nothing to teach is never reminded', async ($, on) => {
+  const none = engine(on, { exitCode: 0, out: {} })
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await none.clock.advance(2 * REMIND_AFTER_MS)
+  await $.prompt.submit(typed)
+  expect(none.contexts).toEqual([undefined, undefined])
+})
+
+test('a brief with no due terms (an empty ledger) is never reminded', async ($, on) => {
+  const empty = engine(on, { exitCode: 0, out: { context: 'VOCAB', terms: [] } })
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await empty.clock.advance(2 * REMIND_AFTER_MS)
+  await $.prompt.submit(typed)
+  expect(empty.contexts).toEqual([['VOCAB'], undefined])
+})
+
+test('after a compaction the brief restarts the hour', async ($, on) => {
+  const { contexts, clock } = engine(on)
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await clock.advance(2 * REMIND_AFTER_MS)
+  await $.classic.SessionStart({ source: 'compact' })
+  await $.prompt.submit(typed)
+  await clock.advance(REMIND_AFTER_MS - MIN)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], ['VOCAB'], undefined])
 })
 
 test('nothing to teach settles the debt', async ($, on) => {

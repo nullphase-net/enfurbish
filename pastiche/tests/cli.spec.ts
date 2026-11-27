@@ -121,6 +121,29 @@ describe("--seen / --mark", () => {
     expect(said).toEqual([`already current: "rechazar" -> ${NOW}`, `  have: es: ${long} | seen: ${NOW}`]);
   });
 
+  // `--seen "buenos días"` restamped the greeting and left the correction ending in it
+  // due; the session needed a second call in the arrow form (symbion 749059-09b).
+  test("a write on a term a correction ends in names that correction, and leaves it alone", () => {
+    const fix = "- es: buenas días → buenos días — día is masculine | 2026-02-01 | ✗ | seen: 2026-02-01\n";
+    const seed = "- es: buenos días — good morning | 2026-01-01 | seen: 2026-01-01\n" + fix;
+    const hint = '  also: correction "es: buenas días → buenos días" ends in this term; name it that way to reach it';
+    for (const args of [["--seen", "buenos días"], ["--mark", "es: buenos días"], ["--tag", "buenos días", "greetings"]]) {
+      const c = fixture(seed);
+      const said: string[] = [];
+      main(args, c, s => void said.push(s));
+      expect(said.at(-1)).toBe(hint);
+      expect(readFileSync(c.ledger, "utf8")).toContain(fix);
+    }
+    const c = fixture(seed.replace("2026-01-01 | seen: 2026-01-01", `2026-01-01 | seen: ${NOW}`));
+    const said: string[] = [];
+    main(["--seen", "buenos días"], c, s => void said.push(s)); // already current says it too
+    expect(said.at(-1)).toBe(hint);
+    const plain: string[] = [];
+    main(["--seen", "es: buenas días → buenos días"], fixture(seed), s => void plain.push(s));
+    main(["--seen", "es: buenos días"], fixture(seed.replace("- es: buenas", "- km: buenas")), s => void plain.push(s));
+    expect(plain.some(l => l.includes("also:"))).toBe(false);
+  });
+
   // "already current" was a claim about the stamp, made by comparing bytes: a
   // line with no seen: field never changed, so it read as current while the due
   // list kept its introduce date. Both restamp callers, --seen and a dupe --add.
@@ -330,6 +353,16 @@ describe("default and --path", () => {
     main(["--due", "1"], c, l => void out.push(l));
     expect(out[0]).toContain("la red");
     expect(out.join("\n")).not.toContain("teuk");
+  });
+
+  test("--due names the rotation date an item sorts by, and only when it passed the last use", () => {
+    const c = fixture(SEED);
+    c.surfaced = join(dirname(c.ledger), "surfaced.json");
+    writeFileSync(c.surfaced, JSON.stringify({ "km\tទឹក": { at: "2026-01-20", sessions: [] } }));
+    const out: string[] = [];
+    main(["--due", "2"], c, l => void out.push(l));
+    expect(out[0]).toBe("2026-01-01  km: ទឹក (teuk) — water  [untagged]  [rotated 2026-01-20]");
+    expect(out[1]).toBe("2026-02-01  es: la red — network  [untagged]");
   });
 });
 
@@ -767,9 +800,32 @@ describe("--add duplicate detection", () => {
       const c = fixture(SEED);
       const out: string[] = [];
       main(["--add", "es", `la red — ${sense}`], c, s => void out.push(s));
-      expect(out.at(-1)).toBe(`  gloss kept; if yours is another sense, not a rewording: --gloss "es: la red" ${JSON.stringify(sense)}`);
+      expect(out).toContain(`  gloss kept; if yours is another sense, not a rewording: --gloss "es: la red" ${JSON.stringify(sense)}`);
       expect(readFileSync(c.ledger, "utf8")).toContain("la red — network |");
     }
+  });
+
+  // Over 15 sessions read `have:` and picked no other term, and the budget added 0 (439846-e8a).
+  test("an --add with a repeat names it as not new, once, after the dupe lines", () => {
+    const out: string[] = [];
+    main(["--add", "es", "-"], fixture(SEED), s => void out.push(s),
+      () => "la red — a network\nel hilo — thread\nla red — the net\n");
+    const notNew = out.filter(l => l.startsWith("not new:"));
+    expect(notNew).toEqual(["not new: la red, la red — a repeat spends none of the new-term budget; pick another term for each you meant as new"]);
+    expect(out.indexOf(notNew[0])).toBeGreaterThan(out.findLastIndex(l => l.startsWith("dupe:")));
+  });
+
+  test("an --add with no repeat, a correction's repeat, or no budget says nothing of it", () => {
+    const say = (c: Config, args: string[]) => {
+      const out: string[] = [];
+      main(args, c, s => void out.push(s));
+      return out.some(l => l.startsWith("not new:"));
+    };
+    expect(say(fixture(SEED), ["--add", "es", "el hilo — thread"])).toBe(false);
+    const c = fixture(SEED);
+    main(["--correct", "es", "la rojo", "el rojo", "masculine"], c, () => {});
+    expect(say(c, ["--correct", "es", "la rojo", "el rojo", "masculine"])).toBe(false);
+    expect(say({ ...fixture(SEED), fresh: 0 }, ["--add", "es", "la red — network"])).toBe(false);
   });
 
   // Whole-gloss containment fired on 729 of 1538 past repeat adds, nearly all rewordings.

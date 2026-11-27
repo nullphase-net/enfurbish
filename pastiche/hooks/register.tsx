@@ -7,8 +7,17 @@ import type { PasticheVocabulary } from '../types'
 // gets it. Given: the context has it. Muted: it has it, and the newest pastiche
 // line says nobody reads. None: nothing to teach.
 // Terms: the due list the last given prompt carried, for the band.
+// ShownAt: when a prompt last carried a pastiche line a reader saw, in epoch ms.
 const vocabulary = atom({ plugin: 'pastiche', key: 'vocabulary' } as const, 'owed' as PasticheVocabulary)
 const terms = atom({ plugin: 'pastiche', key: 'terms' } as const, [] as readonly string[])
+const shownAt = atom({ plugin: 'pastiche', key: 'shownAt' } as const, 0)
+
+// A brief on the first typed prompt, then hours of typed prompts with no pastiche line:
+// a multi-hour build wove no term though one due term had a plain opening (symbion 277079-7f3).
+export const REMIND_AFTER_MS = 60 * 60_000
+export const reminder = (shown: readonly string[]): string =>
+  `pastiche: an hour or more since the last vocabulary line. Due at this session's brief: ${shown.map(t => t.split(' — ')[0]).join(', ')}. ` +
+  'The brief earlier in this context still applies.'
 
 export const NO_READER =
   'pastiche: nobody reads this turn as it happens (a /loop, a routine, or a `claude -p` or SDK run). ' +
@@ -41,9 +50,17 @@ export const register: Register = on => {
     // peer or an unclassified synthetic turn attests nobody: in a loop such turns took the
     // full brief and counted as a showing, with the operator asleep.
     if (e.origin.kind !== 'composer' && e.origin.kind !== 'bridge') return next(e)
+    const now = await $.clock.now()
     if (state === 'muted') {
       await update($, vocabulary, () => 'given')
+      await update($, shownAt, () => now)
       return next({ ...e, context: [...(e.context ?? []), READER_BACK] })
+    }
+    if (state === 'given') {
+      const shown = await read($, terms)
+      if (!shown.length || now - (await read($, shownAt)) < REMIND_AFTER_MS) return next(e)
+      await update($, shownAt, () => now)
+      return next({ ...e, context: [...(e.context ?? []), reminder(shown)] })
     }
     if (state !== 'owed') return next(e)
     const run = await $.process.run(
@@ -58,6 +75,7 @@ export const register: Register = on => {
     }
     await update($, vocabulary, () => 'given')
     await update($, terms, () => out.terms ?? [])
+    await update($, shownAt, () => now)
     return next({ ...e, context: [...(e.context ?? []), out.context] })
   }).catch(($, e, next) => next(e)) // a failure costs the prompt its vocabulary, never the prompt
 

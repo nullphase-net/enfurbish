@@ -129,7 +129,7 @@ export const DORMANT_AFTER = 3;
  */
 export type Surfaced = Record<string, { at: string; sessions: string[] }>;
 
-function rotation(e: Entry, s: Surfaced): string {
+export function rotation(e: Entry, s: Surfaced): string {
   const at = s[termOf(e)]?.at;
   return typeof at === "string" && at > e.seen ? at : e.seen;
 }
@@ -370,6 +370,15 @@ export function matchingLines(text: string, needle: string): string[] {
   return key === undefined ? [] : entries.filter(e => termKey(e.term) === key).map(e => e.line);
 }
 
+/** Each correction, as `<code>: <wrong> → <right>`, whose right form is the term on `line`. */
+function correctionsEndingIn(text: string, line: string): string[] {
+  const [e] = parseLedger(line);
+  const key = termKey(e.term);
+  return [...new Set(parseLedger(text)
+    .filter(c => c.code === e.code && termKey(c.term).split(" → ")[1] === key)
+    .map(c => `${c.code}: ${termKey(c.term)}`))];
+}
+
 /**
  * A term without the punctuation at its edges: `¡ve!` → `ve`. Marks (`\p{M}`) are
  * kept, because a Khmer word ends in a vowel sign: `ញ៉ាំ` is ញ plus three of them.
@@ -487,17 +496,22 @@ export function buildContext(opts: {
   rotated?: Entry[];
   /** `untaggedCount` over the whole ledger; rendered only when some are untagged. */
   untagged?: { n: number; of: number };
+  /** The sidecar `due` was sorted by, read before this showing was counted. */
+  surfaced?: Surfaced;
   notes: string;
   pluginRoot: string;
 }): string {
-  const { cfg, due, rotated = [], untagged, notes, pluginRoot } = opts;
+  const { cfg, due, rotated = [], untagged, surfaced = {}, notes, pluginRoot } = opts;
   const langs = cfg.languages.length
     ? cfg.languages.map(l => `- ${l.name} (${l.code}) — ${l.domains}`).join("\n")
     : "- (none configured — see the plugin README)";
+  // The list sorts by rotation, so a line says when that passed its last use: printed
+  // alone, `last used` read as unsorted (09-23, 10-05, 10-16, 09-23; symbion 857247-06c).
   const dueList = due.length
-    ? due.map(e =>
-        `  - ${e.code}: ${e.term}  [${e.subject || "untagged"}]  [last used ${e.seen}]`,
-      ).join("\n")
+    ? due.map(e => {
+        const r = rotation(e, surfaced);
+        return `  - ${e.code}: ${e.term}  [${e.subject || "untagged"}]  [last used ${e.seen}${r > e.seen ? `, rotated ${r}` : ""}]`;
+      }).join("\n")
     : "  (nothing due yet — the ledger is empty or not created; the first terms you\n" +
       "   introduce start it)";
   const rotatedLine = rotated.length
@@ -507,11 +521,14 @@ export function buildContext(opts: {
   const untaggedLine = untagged?.n ? `\n  ${untagged.n} of ${untagged.of} terms untagged` : "";
   const freshRule = cfg.fresh > 0
     ? `\nIntroduce up to ${cfg.fresh} new term${cfg.fresh === 1 ? "" : "s"} per session, drawn from what the work is
-actually about. Append each to the ledger. This budget is separate from the due
+actually about. Run --add on a term before you teach it, not after: the first
+words a session reaches for are often in the ledger already. A \`dupe:\` answer
+means the term was not new and spent none of this budget, so pick another and
+add that one. A hunch that they already have a term is no reason to withhold it:
+--add restamps a repeat rather than duplicating it, so adding one costs nothing
+and skipping one can cost them the word. This budget is separate from the due
 list — reinforcement never crowds it out. No natural opening, though, means
-spend less; filler is worse than silence. A hunch that they already have a term is
-no reason to withhold it: --add restamps a repeat rather than duplicating it, so
-adding one costs nothing and skipping one can cost them the word.\n`
+spend less; filler is worse than silence.\n`
     : "";
 
   return `# pastiche — ambient language infusion
@@ -729,12 +746,20 @@ export function main(
 
     const after = fn(before, needle, arg);
     const n = hits.length > 1 ? ` (${hits.length} lines)` : "";
+    // A correction's right form is often a term of its own: `--seen "buenos días"` restamped
+    // the greeting and left `buenas días → buenos días` due (symbion 749059-09b; a --tag did
+    // the same, journal #d8b2c4). The arrow form is the correction's own name.
+    const also = () => {
+      for (const k of correctionsEndingIn(before, hits[0])) {
+        out(`  also: correction ${JSON.stringify(k)} ends in this term; name it that way to reach it`);
+      }
+    };
     // Worded as the success it is: the state asked for is the state on disk.
     // "nothing to change" read to sessions as a failure. The line itself goes out
     // with it, whole — its stamp is at the end — so a due list that disagrees can
     // be checked against the disk. Which session wrote the stamp is not recorded.
     if (before === after) {
-      return out(`already current: ${JSON.stringify(needle)} -> ${arg}${n}`), out(`  have: ${hits[0].slice(2)}`), 0;
+      return out(`already current: ${JSON.stringify(needle)} -> ${arg}${n}`), out(`  have: ${hits[0].slice(2)}`), also(), 0;
     }
     writeAtomic(cfg.ledger, after);
     // The line it landed on: a fragment that resolves to one term (`teuk`) is only
@@ -744,7 +769,7 @@ export function main(
     // subject and printed only the new line (journal #3895c2).
     const prev = was?.(hits[0]);
     if (prev) out(`  was: ${prev}`);
-    return out(`  now: ${fn(hits[0], needle, arg).slice(2)}`), 0;
+    return out(`  now: ${fn(hits[0], needle, arg).slice(2)}`), also(), 0;
   };
 
   if (flag === "--path") return out(cfg.ledger), 0;
@@ -839,6 +864,7 @@ export function main(
     const added: string[] = [];
     const skipped: string[] = [];
     const dupes: string[] = [];
+    const repeats: string[] = [];
     const date = today();
     for (const [i, b] of bodies.entries()) {
       const subj = own[i] ?? subject;
@@ -888,6 +914,7 @@ export function main(
         if (mine.length && !hits.some(shares)) {
           dupes.push(`  gloss kept; if yours is another sense, not a rewording: --gloss ${JSON.stringify(`${code}: ${termKey(b)}`)} ${JSON.stringify(glossOf(b))}`);
         }
+        repeats.push(headOf(b));
         text = after;
         continue;
       }
@@ -905,6 +932,11 @@ export function main(
     for (const l of added) out(`+ ${l}`);
     for (const b of skipped) out(`exists: ${b}`);
     for (const d of dupes) out(d);
+    // Over 15 sessions read the `have:` lines and picked no other term, so a budget of 2
+    // added 0 (symbion 439846-e8a): this line says what a repeat means for the budget.
+    if (repeats.length && cfg.fresh > 0) {
+      out(`not new: ${repeats.join(", ")} — a repeat spends none of the new-term budget; pick another term for each you meant as new`);
+    }
     if (added.length) {
       const all = parseLedger(text);
       const terms = new Set(all.map(termOf)).size;
@@ -921,8 +953,10 @@ export function main(
   const n = flag === "--due" && args[1] ? Number.parseInt(args[1], 10) : cfg.due;
   if (!Number.isFinite(n)) return usage();
   const entries = parseLedger(text);
-  for (const e of stalest(entries, n, loadSurfaced(cfg.surfaced))) {
-    out(`${e.seen}  ${e.code}: ${e.term}  [${e.subject || "untagged"}]`);
+  const surfaced = loadSurfaced(cfg.surfaced);
+  for (const e of stalest(entries, n, surfaced)) {
+    const r = rotation(e, surfaced);
+    out(`${e.seen}  ${e.code}: ${e.term}  [${e.subject || "untagged"}]${r > e.seen ? `  [rotated ${r}]` : ""}`);
   }
   const hidden = entries.length - Math.min(n, entries.length);
   if (hidden > 0) out(`+${hidden} fresher`);

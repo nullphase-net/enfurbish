@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { homedir } from "node:os";
@@ -147,8 +148,19 @@ export function supersededNote(pluginRoot: string, projectDir: string): string {
     return `${head}. It reaches sessions only once released: tag it, pin the tag in marketplace.json, push, then ${update}, then /reload-plugins.`;
   }
   if (ref === `${running.name}-v${here.version}`) {
-    // The pin read here is the local one; update reads the pushed catalog, and a
-    // release tagged but not pushed is a state the journal records more than once.
+    // The pin read here is the local one; update reads the pushed catalog, and a release
+    // cut but not pushed read as released for six days (2026-11-03..09). The remote-tracking
+    // catalog, read offline, names that state; where git cannot answer, the wording below.
+    let pushed: unknown;
+    try {
+      const r = spawnSync("git", ["-C", dirname(dir!), "show", "origin/main:.claude-plugin/marketplace.json"],
+        { encoding: "utf8", timeout: 2000 });
+      if (r.status === 0) pushed = JSON.parse(r.stdout).plugins.find((p: any) => p?.name === running.name)?.source?.ref;
+    } catch { /* unreadable: git cannot tell */ }
+    if (typeof pushed === "string" && pushed !== ref) {
+      return `${head}, pinned as ${ref} here, but origin/main pins ${pushed}. ` +
+        `Push main and the tag, then ${update} and /reload-plugins.`;
+    }
     return `${head}, pinned as ${ref}. Run ${update}, then /reload-plugins. ` +
       'If it answers "already at the latest version", push the pin and the tag first.';
   }

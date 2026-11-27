@@ -79,8 +79,9 @@ moves to the back on its own, dated that day, and comes back once everything els
 past it. Without that, the few items no session had an opening for held the head of the due
 list for three weeks. The hook keeps the count in `surfaced.json` beside your config, per term (a new gloss keeps it),
 one entry per session, so re-injecting after a compaction counts once, and it says
-`rotated to back` under the due list in the session that rotates an item. There are no
-intervals and no ease factors.
+`rotated to back` under the due list in the session that rotates an item. The list sorts by
+that date, so an item rotated this way prints it beside its last use: `[last used
+2026-09-16, rotated 2026-11-02]`. There are no intervals and no ease factors.
 
 Marks accumulate and are never decayed. A line with four ✓ on it is a line you have used
 four times, not a claim about how well you know it now — `seen:` is what drives selection.
@@ -97,7 +98,9 @@ unattended loops or a script's probes does not rotate your due list. A backgroun
 notification or another session's message does not count as you either. In a session you
 started and then left on a loop, each scheduled turn carries one line telling the model that
 nobody is reading and nothing should be written, and the next prompt you type carries one
-line lifting it.
+line lifting it. In a long session, a prompt you type an hour or more after the last of
+these lines carries one more, naming the due terms again, so an early brief is not lost
+under hours of work.
 
 It draws the due terms above the prompt, in the terminal and the desktop app, for the rest
 of the session. Collapse it with ctrl+x ctrl+a. Seeing a term there does not count as

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +80,38 @@ test("supersededNote says whether marketplace.json pins the checkout's version",
     `Tag it, pin the tag and push, then ${update} and /reload-plugins. Before the push, update answers "already at the latest version".`);
   const between = manifests("pastiche", "0.1.0", "0.3.0", "pastiche-v0.2.0");
   expect(supersededNote(between.pluginRoot, between.projectDir)).not.toContain("already at the latest");
+});
+
+// A release cut but never pushed read as released for six days: the note read only the
+// local pin. origin/main's catalog, read offline, names that state.
+test("supersededNote names a pin that origin/main does not carry yet", () => {
+  const { pluginRoot, projectDir } = manifests("pastiche", "0.1.0", "0.2.0", "pastiche-v0.1.0");
+  const git = (cwd: string, ...a: string[]) =>
+    spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { encoding: "utf8" });
+  const remote = mkdtempSync(join(tmpdir(), "superseded-remote-"));
+  git(remote, "init", "-q", "--bare", "-b", "main");
+  git(projectDir, "init", "-q", "-b", "main");
+  git(projectDir, "add", "-A");
+  git(projectDir, "commit", "-qm", "pin 0.1.0");
+  git(projectDir, "remote", "add", "origin", remote);
+  git(projectDir, "push", "-q", "origin", "main");
+  writeFileSync(join(projectDir, ".claude-plugin", "marketplace.json"),
+    JSON.stringify({ plugins: [{ name: "pastiche", source: { source: "git-subdir", ref: "pastiche-v0.2.0" } }] }));
+  const update = "`claude plugin update pastiche@mkt`";
+  expect(supersededNote(pluginRoot, projectDir)).toBe(
+    "pastiche 0.1.0 is running, but this checkout has 0.2.0, pinned as pastiche-v0.2.0 here, but origin/main pins pastiche-v0.1.0. " +
+    `Push main and the tag, then ${update} and /reload-plugins.`);
+  git(projectDir, "commit", "-qam", "pin 0.2.0");
+  git(projectDir, "push", "-q", "origin", "main");
+  expect(supersededNote(pluginRoot, projectDir)).toContain(`pinned as pastiche-v0.2.0. Run ${update}`);
+  // A catalog on origin/main that does not parse to a plugin list: the local wording, no throw.
+  const catalog = join(projectDir, ".claude-plugin", "marketplace.json");
+  const pinned = readFileSync(catalog, "utf8");
+  writeFileSync(catalog, "{}");
+  git(projectDir, "commit", "-qam", "catalog without plugins");
+  git(projectDir, "push", "-q", "origin", "main");
+  writeFileSync(catalog, pinned);
+  expect(supersededNote(pluginRoot, projectDir)).toContain(`pinned as pastiche-v0.2.0. Run ${update}`);
 });
 
 test("hook emits the note on both channels even with no languages configured", async () => {
@@ -195,6 +228,17 @@ describe("session-start hook", () => {
     const at = runs.length - 2; // the last of ids: its showing is the one that rotates teuk
     said.forEach((due, i) => expect(due.includes("rotated to back")).toBe(i === at));
     expect(said[at]).toContain(`rotated to back (shown in ${DORMANT_AFTER} sessions since last use): km: ទឹក (teuk)`);
+  });
+
+  // The date is the sort key the list was built on: the sidecar after this showing's
+  // count would date a just-rotated item today, at the head of a stalest-first list.
+  test("a due line names the rotation it sorted by, not the one its own showing made", async () => {
+    const dir = twoTerms();
+    const prior = Array.from({ length: DORMANT_AFTER - 1 }, (_, i) => `s${i}`);
+    writeFileSync(join(dir, "surfaced.json"), JSON.stringify({ "km\tទឹក": { at: "2026-03-01", sessions: prior } }));
+    const due = dueOf((await runHook(dir, "last")).stdout);
+    expect(due).toContain("ទឹក (teuk) — water  [untagged]  [last used 2026-01-01, rotated 2026-03-01]");
+    expect(due).toContain("rotated to back"); // this showing did rotate it
   });
 
   // The mod sets the flag at SessionStart and injects at the first prompt that is
