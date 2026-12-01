@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, existsSync, readFileSync, writeFi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  DORMANT_AFTER, installedCopy, main, parseLedger, recordSurfaced, stalest, today, type Config, type Surfaced,
+  DORMANT_AFTER, installedCopy, main, parseLedger, recordSurfaced, stalest, termOf, today, type Config, type Surfaced,
 } from "../lib/pastiche";
 
 const NOW = today();
@@ -146,16 +146,13 @@ describe("--seen / --mark", () => {
 
   // "already current" was a claim about the stamp, made by comparing bytes: a
   // line with no seen: field never changed, so it read as current while the due
-  // list kept its introduce date. Both restamp callers, --seen and a dupe --add.
+  // list kept its introduce date. A dupe --add was the other caller until it stopped stamping.
   test("a line with no seen: is restamped, not reported current", () => {
-    const seed = "- es: el puerto — port | 2026-02-02\n";
-    for (const args of [["--seen", "el puerto"], ["--add", "es", "el puerto — port"]]) {
-      const c = fixture(seed);
-      const said: string[] = [];
-      main(args, c, s => said.push(s));
-      expect(said.join("\n")).not.toContain("already");
-      expect(readFileSync(c.ledger, "utf8")).toBe(`- es: el puerto — port | 2026-02-02 | seen: ${NOW}\n`);
-    }
+    const c = fixture("- es: el puerto — port | 2026-02-02\n");
+    const said: string[] = [];
+    main(["--seen", "el puerto"], c, s => said.push(s));
+    expect(said.join("\n")).not.toContain("already");
+    expect(readFileSync(c.ledger, "utf8")).toBe(`- es: el puerto — port | 2026-02-02 | seen: ${NOW}\n`);
   });
 
   // Ledger parentheticals carry pronunciation notes, so a needle built as
@@ -417,17 +414,13 @@ describe("--add - (batch from stdin)", () => {
       .toBe(`${SEED}- km: ខ្សែ (khsae) — thread | ${NOW} | seen: ${NOW}\n`);
   });
 
-  test("restamps a duplicate against the ledger without dropping the rest", () => {
+  test("reports a duplicate against the ledger without dropping the rest", () => {
     const c = fixture(SEED);
     const out: string[] = [];
     main(["--add", "es", "-"], c, s => void out.push(s),
       feed("la red — network\nel puerto — port\n"));
-    expect(out).toContain(`dupe: la red ×1 — restamped ${NOW}`);
-    expect(readFileSync(c.ledger, "utf8")).toBe(
-      "- km: ទឹក (teuk) — water | 2026-01-01 | seen: 2026-01-01\n" +
-      `- es: la red — network | 2026-02-01 | ✓ | seen: ${NOW}\n` +
-      `- es: el puerto — port | ${NOW} | seen: ${NOW}\n`,
-    );
+    expect(out).toContain("dupe: la red ×1 — seen kept");
+    expect(readFileSync(c.ledger, "utf8")).toBe(`${SEED}- es: el puerto — port | ${NOW} | seen: ${NOW}\n`);
   });
 
   test("dedupes within the batch itself", () => {
@@ -610,7 +603,7 @@ describe("--add with a subject", () => {
     expect(text).toContain(`- es: el calor — heat | ${NOW} | subj: gpu | seen: ${NOW}`);
   });
 
-  // One batch subject tagged every line, so a restamped `la cadena` took the
+  // One batch subject tagged every line, so a repeated `la cadena` took the
   // geography meant for `la longitud` (journal #404a39).
   test("a line ending in [subject] takes that subject over the batch's, new or repeat", () => {
     const c = fixture("- es: la cadena — string, chain | 2026-01-01 | seen: 2026-01-01\n");
@@ -618,11 +611,11 @@ describe("--add with a subject", () => {
     main(["--add", "es", "-", "geography"], c, s => void out.push(s),
       () => "la cadena — string [programming]\nla longitud — longitude\nel río — river [geography, water]\n");
     const text = readFileSync(c.ledger, "utf8");
-    expect(text).toContain(`- es: la cadena — string, chain | 2026-01-01 | subj: programming | seen: ${NOW}`);
+    expect(text).toContain("- es: la cadena — string, chain | 2026-01-01 | subj: programming | seen: 2026-01-01");
     expect(text).toContain(`- es: la longitud — longitude | ${NOW} | subj: geography | seen: ${NOW}`);
     expect(text).toContain(`- es: el río — river | ${NOW} | subj: geography, water | seen: ${NOW}`);
     expect(text).not.toContain("[");
-    expect(out).toContain("dupe: la cadena ×1 — restamped " + NOW + "; tagged");
+    expect(out).toContain("dupe: la cadena ×1 — seen kept; tagged");
   });
 
   test("a single --add reads a trailing [subject] the same way", () => {
@@ -647,22 +640,13 @@ describe("--add with a subject", () => {
     );
     const out: string[] = [];
     expect(main(["--add", "es", "el umbral — the tripwire", "rf"], c, s => void out.push(s))).toBe(0);
-    expect(out[0]).toBe(`dupe: el umbral ×2 — restamped ${NOW}; tagged`);
-    expect(out[1]).toBe(`  have: es: el umbral — threshold | 2026-08-15 | subj: rf | seen: ${NOW}`);
+    expect(out[0]).toBe("dupe: el umbral ×2 — seen kept; tagged");
+    expect(out[1]).toBe("  have: es: el umbral — threshold | 2026-08-15 | subj: rf | seen: 2026-09-01");
     expect(readFileSync(c.ledger, "utf8")).toBe(
-      `- es: el umbral — threshold | 2026-08-15 | subj: rf | seen: ${NOW}\n` +
+      "- es: el umbral — threshold | 2026-08-15 | subj: rf | seen: 2026-09-01\n" +
       "- es: la cota — bound (cf. el umbral) | 2026-08-16 | seen: 2026-09-02\n" +
-      `- es: el umbral — threshold (cruzar el umbral) | 2026-08-17 | ✓ | subj: rf | seen: ${NOW}\n`,
+      "- es: el umbral — threshold (cruzar el umbral) | 2026-08-17 | ✓ | subj: rf | seen: 2026-09-03\n",
     );
-  });
-
-  test("a repeat already stamped today still takes the subject, and says already", () => {
-    const c = fixture(`- es: la red — network | 2026-02-01 | seen: ${NOW}\n`);
-    const out: string[] = [];
-    expect(main(["--add", "es", "la red — network", "networking"], c, s => void out.push(s))).toBe(0);
-    expect(out[0]).toBe(`dupe: la red ×1 — already ${NOW}; tagged`);
-    expect(readFileSync(c.ledger, "utf8"))
-      .toBe(`- es: la red — network | 2026-02-01 | subj: networking | seen: ${NOW}\n`);
   });
 
   // Keeping the stored subject whole dropped the sense a session used: `el eje`
@@ -677,53 +661,50 @@ describe("--add with a subject", () => {
     const c = fixture(seed);
     const out: string[] = [];
     expect(main(["--add", "es", "el umbral — x", "RF, dataviz"], c, s => void out.push(s))).toBe(0);
-    expect(out[0]).toBe(`dupe: el umbral ×3 — restamped ${NOW}; subj +dataviz`);
-    expect(out[1]).toBe(`  have: es: el umbral — threshold | 2026-08-15 | subj: math, rf, dataviz | seen: ${NOW}`);
+    expect(out[0]).toBe("dupe: el umbral ×3 — seen kept; subj +dataviz");
+    expect(out[1]).toBe("  have: es: el umbral — threshold | 2026-08-15 | subj: math, rf, dataviz | seen: 2026-09-01");
     expect(readFileSync(c.ledger, "utf8")).toBe(
-      `- es: el umbral — threshold | 2026-08-15 | subj: math, rf, dataviz | seen: ${NOW}\n` +
-      `- es: el umbral — limit | 2026-08-16 | subj: math, rf, dataviz | seen: ${NOW}\n` +
-      `- es: el umbral — doorway | 2026-08-17 | subj: math, rf, dataviz | seen: ${NOW}\n`,
+      "- es: el umbral — threshold | 2026-08-15 | subj: math, rf, dataviz | seen: 2026-09-01\n" +
+      "- es: el umbral — limit | 2026-08-16 | subj: math, rf, dataviz | seen: 2026-09-02\n" +
+      "- es: el umbral — doorway | 2026-08-17 | subj: math, rf, dataviz | seen: 2026-09-03\n",
     );
 
     const same: string[] = [];
     const c2 = fixture(seed);
     main(["--add", "es", "el umbral — x", "Math"], c2, s => void same.push(s));
-    expect(same[0]).toBe(`dupe: el umbral ×3 — restamped ${NOW}`);
-    expect(readFileSync(c2.ledger, "utf8")).toBe(seed.replace(/seen: 2026-09-0\d/g, `seen: ${NOW}`));
+    expect(same[0]).toBe("dupe: el umbral ×3 — seen kept");
+    expect(readFileSync(c2.ledger, "utf8")).toBe(seed);
   });
 });
 
 describe("--add duplicate detection", () => {
-  // A dupe restamps rather than refusing. Four consecutive journal entries
-  // (2026-09-22..23) logged the refusal costing 3–4 round trips — --add, read the
-  // `have:` line, --seen — to reach the one write the CLI had already diagnosed.
-  const RESTAMPED =
-    "- km: ទឹក (teuk) — water | 2026-01-01 | seen: 2026-01-01\n" +
-    `- es: la red — network | 2026-02-01 | ✓ | seen: ${NOW}\n`;
-
-  test("a reworded gloss of an existing term restamps it, not minted as new", () => {
+  // A dupe is reported, not refused and not stamped. 0.6.2 restamped it, when sessions
+  // added what they had already taught; once the brief had them --add first and pick
+  // another on a dupe, the stamp sent unused due terms to the back (symbion 837210-bd4).
+  test("a reworded gloss of an existing term is reported, not minted as new, and writes nothing", () => {
     const c = fixture(SEED);
     const out: string[] = [];
     expect(main(["--add", "es", "la red — the network, a mesh of hosts"], c, s => void out.push(s))).toBe(0);
-    expect(out).toContain(`dupe: la red ×1 — restamped ${NOW}`);
+    expect(out).toContain("dupe: la red ×1 — seen kept");
     expect(out.join("\n")).toContain("have: es: la red — network");
     expect(out.join("\n")).not.toContain("+ - es: la red — the network");
-    expect(readFileSync(c.ledger, "utf8")).toBe(RESTAMPED);
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
   });
 
-  test("an exact repeat restamps the same way", () => {
-    const c = fixture(SEED);
+  // The 0.6.2 refusal cost 3–4 round trips to find the write to make; the line names it.
+  test("a repeat names the --seen and --mark that would stamp it, in its language", () => {
     const out: string[] = [];
-    expect(main(["--add", "es", "la red — network"], c, s => void out.push(s))).toBe(0);
-    expect(out).toContain(`dupe: la red ×1 — restamped ${NOW}`);
-    expect(readFileSync(c.ledger, "utf8")).toBe(RESTAMPED);
+    main(["--add", "es", "la red — network"], fixture(SEED), s => void out.push(s));
+    expect(out.slice(0, 3)).toEqual([
+      "dupe: la red ×1 — seen kept",
+      "  have: es: la red — network | 2026-02-01 | ✓ | seen: 2026-02-01",
+      `  not stamped: --seen "es: la red" if you use it, --mark if the learner did`,
+    ]);
   });
 
-  // Copies rotate together or the stale ones crowd the due list, so every line
-  // with the same head moves. A line that only MENTIONS the term in its gloss is
-  // a different term and must not — that is what head matching buys over --seen's
-  // substring needle.
-  test("restamps every copy, counts them, and leaves a gloss mention alone", () => {
+  // Every copy is counted. A line that only MENTIONS the term in its gloss is a
+  // different term — that is what head matching buys over --seen's substring needle.
+  test("counts every copy, and leaves a gloss mention alone", () => {
     const seed =
       "- es: el umbral — threshold | 2026-08-15 | seen: 2026-09-01\n" +
       "- es: la cota — bound (cf. el umbral) | 2026-08-16 | seen: 2026-09-02\n" +
@@ -731,24 +712,12 @@ describe("--add duplicate detection", () => {
     const c = fixture(seed);
     const out: string[] = [];
     expect(main(["--add", "es", "el umbral — the tripwire"], c, s => void out.push(s))).toBe(0);
-    expect(out[0]).toBe(`dupe: el umbral ×2 — restamped ${NOW}`);
-    expect(readFileSync(c.ledger, "utf8")).toBe(
-      `- es: el umbral — threshold | 2026-08-15 | seen: ${NOW}\n` +
-      "- es: la cota — bound (cf. el umbral) | 2026-08-16 | seen: 2026-09-02\n" +
-      `- es: el umbral — threshold (cruzar el umbral) | 2026-08-17 | subj: math | seen: ${NOW}\n`,
-    );
-  });
-
-  test("a dupe already stamped today says so and writes nothing", () => {
-    const c = fixture(RESTAMPED);
-    const out: string[] = [];
-    expect(main(["--add", "es", "la red — network"], c, s => void out.push(s))).toBe(0);
-    expect(out[0]).toBe(`dupe: la red ×1 — already ${NOW}`);
-    expect(readFileSync(c.ledger, "utf8")).toBe(RESTAMPED);
+    expect(out[0]).toBe("dupe: el umbral ×2 — seen kept");
+    expect(readFileSync(c.ledger, "utf8")).toBe(seed);
   });
 
   // The one shape `exists:` still covers: the body is on disk, but under no line
-  // with this language and head, so there is no term to restamp.
+  // with this language and head, so there is no term to report.
   test("an exact body under another language reports exists: and writes nothing", () => {
     const c = fixture(SEED);
     const out: string[] = [];
@@ -757,13 +726,14 @@ describe("--add duplicate detection", () => {
     expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
   });
 
-  test("a new romanization of an existing term restamps it, not minted as new", () => {
+  test("a new romanization of an existing term is a repeat, not minted as new", () => {
     const seed = "- km: អរគុណ (arkun / awkun) — thanks | 2026-01-01 | seen: 2026-01-01\n";
     const c = fixture(seed);
     const out: string[] = [];
     main(["--add", "km", "អរគុណ (arkun) — thank you"], c, s => void out.push(s));
-    expect(out[0]).toBe(`dupe: អរគុណ (arkun) ×1 — restamped ${NOW}`);
-    expect(readFileSync(c.ledger, "utf8")).toBe(`- km: អរគុណ (arkun / awkun) — thanks | 2026-01-01 | seen: ${NOW}\n`);
+    expect(out[0]).toBe("dupe: អរគុណ (arkun) ×1 — seen kept");
+    expect(out[2]).toBe(`  not stamped: --seen "km: អរគុណ" if you use it, --mark if the learner did`);
+    expect(readFileSync(c.ledger, "utf8")).toBe(seed);
   });
 
   test("a genuinely new term is still added", () => {
@@ -790,7 +760,7 @@ describe("--add duplicate detection", () => {
     expect(joined).toContain("+ - es: el hilo — thread");
     const text = readFileSync(c.ledger, "utf8");
     expect(text).toContain("el hilo — thread");
-    expect(text).toContain(`la red — network | 2026-02-01 | ✓ | seen: ${NOW}`);
+    expect(text).toContain("la red — network | 2026-02-01 | ✓ | seen: 2026-02-01");
   });
 
   // The gloss stays as stored, and three sessions read `dupe … restamped` without
@@ -919,6 +889,101 @@ describe("--gloss", () => {
   });
 });
 
+// A repeat --add with a fixed romanization is a dupe and keeps the old one, and no
+// verb could set it: `vinh` for `viny` stayed beside a stray ✗ row (symbion 003757-551).
+describe("--romanize", () => {
+  const BACK = "- km: ត្រឡប់មកវិញ (trolop mok vinh) — to come back, to return | 2026-11-29 | subj: movement | seen: 2026-11-29\n";
+
+  test("replaces the romanization on every copy, keeping the term, gloss, fields and stamp", () => {
+    const copy = BACK.replace("to come back, to return | 2026-11-29", "return | 2026-11-30");
+    const c = fixture(SEED + BACK + copy);
+    const out: string[] = [];
+    expect(main(["--romanize", "ត្រឡប់មកវិញ", "trolop mok viny"], c, s => void out.push(s))).toBe(0);
+    const fixed = (l: string) => l.replace("(trolop mok vinh)", "(trolop mok viny)");
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED + fixed(BACK) + fixed(copy));
+    expect(out).toEqual([
+      'romanized "ត្រឡប់មកវិញ" -> trolop mok viny (2 lines)',
+      "  was: (trolop mok vinh)",
+      `  now: ${fixed(BACK).slice(2).trimEnd()}`,
+    ]);
+    // termOf keys the sidecar's dormancy count: it must not move.
+    expect(parseLedger(readFileSync(c.ledger, "utf8")).map(termOf)).toEqual(parseLedger(SEED + BACK + copy).map(termOf));
+  });
+
+  test("gives a term with none a parenthetical, and leaves one in the gloss alone", () => {
+    const c = fixture("- es: la red — network (LAN) | 2026-02-01 | seen: 2026-02-01\n");
+    const out: string[] = [];
+    main(["--romanize", "la red", "lah red"], c, s => void out.push(s));
+    expect(readFileSync(c.ledger, "utf8")).toBe("- es: la red (lah red) — network (LAN) | 2026-02-01 | seen: 2026-02-01\n");
+    expect(out.some(l => l.startsWith("  was:"))).toBe(false);
+  });
+
+  // Notes after the romanization hold the heard forms the Khmer rules keep; four live
+  // ones did on 2026-12-01, three after ` — ` (which headOf cuts at) and one after `;`.
+  test("replaces only the romanization, keeping each kind of note after it, gloss intact", () => {
+    for (const note of [' — family: "khnyaum"', '; family: "too", final ch unreleased', " / khnyaum", " (cf. ñ) and more"]) {
+      const c = fixture(`- km: ខ្ញុំ (khnyum${note}) — I/me | 2026-08-05 | ✓ | seen: 2026-09-09\n`);
+      const out: string[] = [];
+      main(["--romanize", "ខ្ញុំ", "khnyom"], c, s => void out.push(s));
+      expect(readFileSync(c.ledger, "utf8")).toBe(`- km: ខ្ញុំ (khnyom${note}) — I/me | 2026-08-05 | ✓ | seen: 2026-09-09\n`);
+      expect(out[1]).toBe(`  was: (khnyum${note})`);
+    }
+  });
+
+  test("the form it already has is reported current and writes nothing", () => {
+    const c = fixture(SEED);
+    const out: string[] = [];
+    main(["--romanize", "ទឹក", "teuk"], c, s => void out.push(s));
+    expect(out[0]).toBe('already current: "ទឹក" -> teuk');
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
+  });
+
+  // A correction's head runs on past its parenthetical, so setting one would drop the right
+  // form; with none, the note would land after the right form.
+  test("a correction is refused with its line, and nothing is written", () => {
+    const paren = "- km: dom (ដំ) → domlaeung — the whole verb | 2026-01-01 | ✗ | seen: 2026-01-01\n";
+    const bare = "- es: costa → cuesta — o→ue | 2026-01-01 | ✗ | seen: 2026-01-01\n";
+    for (const [line, needle] of [[paren, "km: dom"], [bare, "es: costa → cuesta"]] as const) {
+      const c = fixture(SEED + line);
+      const out: string[] = [];
+      expect(main(["--romanize", needle, "x"], c, s => void out.push(s))).toBe(0);
+      expect(out[0]).toStartWith(`refused ${JSON.stringify(needle)}`);
+      expect(out[1]).toBe(`  have: ${line.slice(2).trimEnd()}`);
+      expect(readFileSync(c.ledger, "utf8")).toBe(SEED + line);
+    }
+  });
+
+  // A shape splitParen does not know is refused, not mangled into `el foo (x) (sin cerrar`.
+  test("an unclosed parenthetical is refused and writes nothing", () => {
+    const seed = "- es: el foo (sin cerrar — a gloss | 2026-01-01 | seen: 2026-01-01\n";
+    const c = fixture(seed);
+    const out: string[] = [];
+    main(["--romanize", "el foo", "x"], c, s => void out.push(s));
+    expect(out[0]).toStartWith('refused "el foo"');
+    expect(readFileSync(c.ledger, "utf8")).toBe(seed);
+  });
+
+  test("a form holding a paren, a note separator or the field separator is refused and writes nothing", () => {
+    for (const form of ["(teuk)", "teuk — water", "teuk | x", "teuk; family", "teuk / tuk"]) {
+      const c = fixture(SEED);
+      const out: string[] = [];
+      expect(main(["--romanize", "ទឹក", form], c, s => void out.push(s))).toBe(0);
+      expect(out[0]).toStartWith(`refused ${JSON.stringify(form)}`);
+      expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
+    }
+  });
+
+  test("a missing form or an extra argument is arg misuse; no match exits 0", () => {
+    const c = fixture(SEED);
+    expect(main(["--romanize", "ទឹក"], c, () => {})).toBe(2);
+    expect(main(["--romanize", "ទឹក", "teuk", "--replace"], c, () => {})).toBe(2);
+    const out: string[] = [];
+    expect(main(["--romanize", "nonesuch", "x"], c, s => void out.push(s))).toBe(0);
+    expect(out[0]).toContain("no match");
+    expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
+  });
+});
+
 // A session renders P= from the version folder it started on, and an update leaves
 // that folder on disk: the old code kept writing the ledger after a release shipped.
 describe("a cached copy that is not the installed one", () => {
@@ -978,7 +1043,7 @@ describe("write output carries the line it is about", () => {
     const c = fixture(`- es: ${LONG}\n`);
     const out: string[] = [];
     main(["--add", "es", "rechazar / el rechazo — to refuse"], c, s => void out.push(s));
-    expect(out.find(l => l.startsWith("  have:"))).toEndWith(`seen: ${NOW}`);
+    expect(out.find(l => l.startsWith("  have:"))).toBe(`  have: es: ${LONG}`);
   });
 
   test("a --seen that changes the stamp names the line it landed on", () => {

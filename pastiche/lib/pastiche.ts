@@ -211,24 +211,17 @@ export function saveSurfaced(path: string, s: Surfaced): void {
   writeAtomic(path, `${JSON.stringify(s)}\n`);
 }
 
-/** Rewrite `seen:` to `date` on every line of the term `needle` names. */
-export function restamp(text: string, needle: string, date: string): string {
-  return restampLines(text, matchingLines(text, needle), date);
-}
-
 /**
- * Rewrite `seen:` to `date` on exactly `lines`: `--add`'s dupes, one language's.
+ * Rewrite `seen:` to `date` on every line of the term `needle` names.
  * A hand-written line with no `seen:` gets one, as `mark()` and `tag()` do: left
  * alone it read as "already current" while the due list kept its introduce date.
- * `subject`, when given, is set on the same lines first.
  */
-function restampLines(text: string, lines: Iterable<string>, date: string, subject?: string): string {
-  const hit = new Set(lines);
+export function restamp(text: string, needle: string, date: string): string {
+  const hit = new Set(matchingLines(text, needle));
   return text
     .split("\n")
     .map(l => {
       if (!hit.has(l)) return l;
-      if (subject) l = tagLine(l, subject);
       return SEEN.test(l) ? l.replace(SEEN, `seen: ${date}`) : `${l} | seen: ${date}`;
     })
     .join("\n");
@@ -304,6 +297,49 @@ export function gloss(text: string, needle: string, sense: string, replace = fal
       const next = replace || !was ? sense
         : was.toLowerCase().includes(sense.toLowerCase()) ? was : `${was}; ${sense}`;
       return [`${code}${headOf(body)} — ${next}`, ...rest].join(" | ");
+    })
+    .join("\n");
+}
+
+/**
+ * A term's body around its parenthetical: `ទឹក`, ` (teuk)`, ` — water`; the middle is ""
+ * when there is none. Undefined for a correction, whose head is `wrong → right`: after
+ * a parenthetical the arrow follows it and setting the note would drop the right form,
+ * and with none the note would land after the right form. All 9 arrow heads on 2026-12-01
+ * were corrections. Parens nest one level, and the note may hold ` — `: three km lines did.
+ */
+function splitParen(body: string): [string, string, string] | undefined {
+  const key = termKey(body);
+  if (!body.startsWith(key) || headOf(body).includes(" → ")) return undefined;
+  const m = /^(?: \((?:[^()]|\([^()]*\))*\))?(?= — |$)/.exec(body.slice(key.length));
+  return m ? [key, m[0], body.slice(key.length + m[0].length)] : undefined;
+}
+
+/** Where a parenthetical's notes start, after its romanization: `(baay — long vowel; family: "baeey")`. */
+const NOTE = / — |;| \/ | \(/;
+
+/**
+ * Set the romanization on every line of the term `needle` names: the parenthetical's
+ * text up to its first `NOTE` separator. The notes after it stay; they hold the heard
+ * forms the Khmer rules say to keep (4 of 137 parentheticals on 2026-12-01), and
+ * `--dedupe` already lost three. `termKey` drops the parenthetical, so a repeat `--add`
+ * with a fixed form is a dupe and keeps the old one; `vinh` for `viny` stayed (symbion
+ * 003757-551). The term, and so the dormancy count's key, does not move. A line
+ * `splitParen` cannot split is left as it is.
+ */
+export function romanize(text: string, needle: string, form: string): string {
+  const hit = new Set(matchingLines(text, needle));
+  return text
+    .split("\n")
+    .map(l => {
+      if (!hit.has(l)) return l;
+      const [first, ...rest] = l.split(" | ");
+      const code = CODE.exec(first)![0];
+      const parts = splitParen(first.slice(code.length));
+      if (!parts) return l;
+      const inner = parts[1].slice(2, -1);
+      const at = inner.search(NOTE);
+      return [`${code}${parts[0]} (${form}${at < 0 ? "" : inner.slice(at)})${parts[2]}`, ...rest].join(" | ");
     })
     .join("\n");
 }
@@ -525,10 +561,10 @@ actually about. Run --add on a term before you teach it, not after: the first
 words a session reaches for are often in the ledger already. A \`dupe:\` answer
 means the term was not new and spent none of this budget, so pick another and
 add that one. A hunch that they already have a term is no reason to withhold it:
---add restamps a repeat rather than duplicating it, so adding one costs nothing
-and skipping one can cost them the word. This budget is separate from the due
-list — reinforcement never crowds it out. No natural opening, though, means
-spend less; filler is worse than silence.\n`
+--add neither duplicates nor stamps a repeat, so checking one costs nothing and
+skipping one can cost them the word. If you use a repeat anyway, --seen it. This
+budget is separate from the due list — reinforcement never crowds it out. No
+natural opening, though, means spend less; filler is worse than silence.\n`
     : "";
 
   return `# pastiche — ambient language infusion
@@ -585,11 +621,12 @@ Write the ledger with these, never by editing the file — they own the format:
   P=${join(pluginRoot, "lib", "pastiche.ts")}
   bun run $P --seen "<term>"                 # used it — rotates it out
   bun run $P --mark "<term>"                 # they used it right — ✓ and rotate
-  bun run $P --add <code> "<term> — <gloss>" [subject]   # new or primed item; a repeat restamps
+  bun run $P --add <code> "<term> — <gloss>" [subject]   # new or primed item; a repeat is reported, not stamped
   bun run $P --add <code> - [subject]        # ...or several, one per stdin line;
                                              #   "el hilo — thread [concurrency]" tags that line alone
   bun run $P --tag "<term>" "<subject>"      # set a term's subject; dropping a stored part takes --replace
   bun run $P --gloss "<term>" "<sense>"      # add a sense its gloss lacks; --replace swaps the gloss
+  bun run $P --romanize "<term>" "<form>"    # replace its romanization; notes after it stay
   bun run $P --correct <code> "<wrong>" "<right>" "<rule>"   # they corrected you`;
 }
 
@@ -698,6 +735,8 @@ const USAGE = `usage: pastiche.ts [--due <n>]
        --gloss "<term>" "<sense>" [--replace]
                                     add a sense the gloss lacks; --replace
                                     swaps the gloss for it
+       --romanize "<term>" "<form>"  replace the romanization in the parentheses
+                                    after the term; notes after it are kept
        --correct <code> "<wrong>" "<right>" "<rule>"
        --dedupe                     merge each term's copies into one line
        --path`;
@@ -802,6 +841,21 @@ export function main(
       replace ? l => glossOf(parseLedger(l)[0]?.term ?? "") : undefined,
     );
   }
+  if (flag === "--romanize") {
+    if (!args[2] || args.length > 3) return usage();
+    // A paren would end the parenthetical early, ` | ` would split the line's fields, and
+    // a `NOTE` separator would read as the start of a note on the next --romanize.
+    if (/[()\n;]| \| | — | \/ /.test(args[2])) {
+      return out(`refused ${JSON.stringify(args[2])}: give the romanization bare, without ( ) ; " / " " — " or " | "; notes after it are kept`), 0;
+    }
+    const before = read();
+    const odd = (before ? matchingLines(before, args[1]) : []).find(l => !splitParen(parseLedger(l)[0]?.term ?? ""));
+    if (odd) {
+      out(`refused ${JSON.stringify(args[1])}: a correction, or no "<term> (<form>) — <gloss>" shape to set it in`);
+      return out(`  have: ${odd.slice(2)}`), 0;
+    }
+    return edit(romanize, "romanized", args[2], l => splitParen(parseLedger(l)[0]?.term ?? "")?.[1].trim() ?? "");
+  }
 
   if (flag === "--dedupe") {
     const before = read();
@@ -874,10 +928,12 @@ export function main(
       // `el umbral` seventeen times, each reported as new. Matching against the
       // accumulator, not `before`, also dedupes within a batch.
       //
-      // A hit is restamped, not refused: the session reached for the term, so it
-      // was surfaced, and refusing cost 3–4 round trips to reach this same write
-      // (journal, four consecutive entries 2026-09-22..23). The copy count goes
-      // out with it — it is data about the ledger's shape, not noise.
+      // A hit is reported, not refused, and not stamped. It was restamped from 0.6.2,
+      // when sessions added what they had already taught; since 0.16.0 the brief has
+      // them --add first and pick another on a dupe, and the restamp sent unused due
+      // terms to the back (symbion 837210-bd4: 5 of 7 adds in one session). A term
+      // used anyway takes the --seen the output names. The copy count goes out with
+      // it — it is data about the ledger's shape, not noise.
       const hits = sameTerm(text, code, b);
       if (hits.length) {
         // A mistake that recurs has not stuck: one more ✗, and the stamp stays, so
@@ -894,14 +950,15 @@ export function main(
         const stored = [...new Set(hits.flatMap(l => subjectParts(SUBJ.exec(l)?.[1] ?? "")))];
         const known = new Set(stored.map(p => p.toLowerCase()));
         const gained = subjectParts(subj ?? "").filter(p => !known.has(p.toLowerCase()));
-        const merged = gained.length ? [...stored, ...gained].join(", ") : undefined;
-        const after = restampLines(text, hits, date, merged);
-        const state = restampLines(text, hits, date) === text ? "already" : "restamped";
+        const merged = [...stored, ...gained].join(", ");
+        const hit = new Set(hits);
+        const after = gained.length ? text.split("\n").map(l => (hit.has(l) ? tagLine(l, merged) : l)).join("\n") : text;
         const note = !gained.length ? "" : stored.length ? `; subj +${gained.join(", ")}` : "; tagged";
         dupes.push(
-          `dupe: ${headOf(b)} ×${hits.length} — ${state} ${date}${note}`,
+          `dupe: ${headOf(b)} ×${hits.length} — seen kept${note}`,
           // Whole: the stamp is at the end, and 305 of 668 real lines ran past a 96-char cut.
-          `  have: ${restampLines(hits[0], hits, date, merged).slice(2)}`,
+          `  have: ${(gained.length ? tagLine(hits[0], merged) : hits[0]).slice(2)}`,
+          `  not stamped: --seen ${JSON.stringify(`${code}: ${termKey(b)}`)} if you use it, --mark if the learner did`,
         );
         // The gloss stays as stored, and a bare `dupe … restamped` hid that from three
         // sessions in a row that had used a second sense. Only the session can tell a
@@ -919,7 +976,7 @@ export function main(
         continue;
       }
       // The body is on disk but under no line with this language and head — a
-      // gloss mention, another language — so there is no term to restamp.
+      // gloss mention, another language — so there is no term to report.
       if (text.includes(b)) { skipped.push(b); continue; }
       const line = formatEntry(code, b, date, marks, subj);
       text = text && !text.endsWith("\n") ? `${text}\n${line}\n` : `${text}${line}\n`;

@@ -298,11 +298,16 @@ describe("buildContext", () => {
     expect(off).not.toContain("Introduce up to");
   });
 
-  // A dupe --add restamps (0.6.2), so withholding a term on a hunch that a
-  // ~668-line ledger already holds it saves nothing and can cost the word.
+  // Withholding a term on a hunch that a ~1100-line ledger already holds it saves
+  // nothing and can cost the word. A dupe --add is no longer stamped (837210-bd4), so
+  // the brief says a repeat used anyway takes --seen.
   test("says a suspected repeat is no reason to withhold a new term, only where there is a budget", () => {
     const on = buildContext({ cfg, due: [], notes: "", pluginRoot: "/p" });
     expect(on).toContain("no reason to withhold it");
+    expect(on).toContain("If you use a repeat anyway, --seen it.");
+    expect(on).not.toContain("restamps a repeat");
+    expect(on).toContain("a repeat is reported, not stamped");
+    expect(on).toContain(`--romanize "<term>" "<form>"`);
     const off = buildContext({ cfg: { ...cfg, fresh: 0 }, due: [], notes: "", pluginRoot: "/p" });
     expect(off).not.toContain("no reason to withhold it");
   });

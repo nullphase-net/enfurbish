@@ -126,6 +126,7 @@ bun run lib/pastiche.ts --add km - "rf, hardware"  # ...or several, one per stdi
 bun run lib/pastiche.ts --add es -                 # a line ending "[concurrency]" is tagged alone
 bun run lib/pastiche.ts --tag "teuk" "family, food"   # set its subject; dropping a stored part takes --replace
 bun run lib/pastiche.ts --gloss "teuk" "juice"     # add a second sense; --replace swaps the gloss
+bun run lib/pastiche.ts --romanize "ទឹក" "tuek"    # replace the romanization; notes after it stay
 bun run lib/pastiche.ts --correct es "costa" "cuesta" "costar is o→ue, stressed forms only"
 bun run lib/pastiche.ts --dedupe                   # merge each term's copies into one line
 bun run lib/pastiche.ts --path                     # resolved ledger path
@@ -146,8 +147,9 @@ dedupes against the ledger and within itself, reports every skip, and writes onc
 ```
 $ printf 'la red — network\nel hilo — thread\n' | bun run lib/pastiche.ts --add es -
 + - es: el hilo — thread | 2026-09-23 | seen: 2026-09-23
-dupe: la red ×1 — restamped 2026-09-23
-  have: es: la red — network | 2026-08-11 | seen: 2026-09-23
+dupe: la red ×1 — seen kept
+  have: es: la red — network | 2026-08-11 | seen: 2026-09-14
+  not stamped: --seen "es: la red" if you use it, --mark if the learner did
 (2 entries)
 ```
 
@@ -155,17 +157,22 @@ Dedupe matches on the *term* — the text before its gloss, with any parenthetic
 the same language, so a reworded gloss or a second romanization (`អរគុណ (arkun)` beside
 `អរគុណ (arkun / awkun)`) is caught as well as an exact repeat. Measured on a real ledger before this
 existed: 69 duplicated terms and 168 redundant lines, `el umbral` seventeen times, each one
-reported as new. A dupe is not refused, it is **restamped**: the session reached for the term,
-so it was surfaced, which is what `--seen` records. Every copy moves together and the `×N` says
-how many there are. The refusal it replaced cost three or four round trips per session
-(`--add`, read the existing line, `--seen`) to reach the same write. A subject passed with the
+reported as new. A dupe is reported and **not stamped**: the brief has a session `--add` a term
+before teaching it and pick another on a dupe, so an add is a probe, not a use. Through 0.16.0
+a dupe was restamped, and that sent due terms to the back unused: one session's seven adds held
+five dupes. The `×N` says how many copies there are, and the report names the `--seen` (or
+`--mark`) to run if the session uses the term anyway. A subject passed with the
 repeat tags an untagged term (`; tagged`) and adds its new parts to a tagged one (`; subj
 +dataviz`), never dropping a stored part; `--tag --replace` is how a subject narrows. The
 gloss stays as stored, because a reworded gloss is not a new meaning and nothing but the
 session can tell the two apart. When the repeat's gloss differs from the stored one, the
-dupe line names the `--gloss` call that would add it as a second sense. `exists:` remains for the
-one case with nothing to restamp: the body is in the file, but under a different language or
-inside another term's gloss.
+dupe line names the `--gloss` call that would add it as a second sense. The romanization stays
+as stored too, since the term is matched without it: `--romanize` replaces it on every copy.
+It replaces only the text before the first ` — `, `;`, ` / ` or ` (` inside the parentheses,
+so a note after it (`family: "nyaam"`, a heard form) stays. It refuses a correction (a head
+holding `→`) and a line whose parentheses it cannot match. `exists:`
+remains for the one case with no term to match: the body is in the file, but under a different
+language or inside another term's gloss.
 
 A ledger written before this has its copies still in it. `--dedupe` merges each term's copies
 into the first one, which keeps its gloss and introduce date and takes the latest `seen:`, the
@@ -187,7 +194,7 @@ restamped 16 lines of *other* terms, moving them out of the due list unused, and
 `អរគុណ (arkun)` left its `(arkun / awkun)` copy due. A needle may also lead with its language, as every due line does: `--seen "es: la red — network"` resolves to `la red` in Spanish only, so a due line pasted back whole works.
 
 A batch's one subject tags every line it adds, and adds its new parts to every repeat it
-restamps. A line that ends in brackets, `el hilo — thread [concurrency]`, the shape the due
+reports. A line that ends in brackets, `el hilo — thread [concurrency]`, the shape the due
 list prints, takes that subject instead: one batch subject once tagged a repeat with the
 subject meant for the line after it.
 
