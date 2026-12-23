@@ -118,7 +118,7 @@ describe("--seen / --mark", () => {
     const c = fixture(`- es: ${long} | seen: ${NOW}\n`);
     const said: string[] = [];
     main(["--seen", "rechazar"], c, s => said.push(s));
-    expect(said).toEqual([`already current: "rechazar" -> ${NOW}`, `  have: es: ${long} | seen: ${NOW}`]);
+    expect(said).toEqual([`already current: es: ${long} | seen: ${NOW}`]);
   });
 
   // `--seen "buenos días"` restamped the greeting and left the correction ending in it
@@ -126,22 +126,22 @@ describe("--seen / --mark", () => {
   test("a write on a term a correction ends in names that correction, and leaves it alone", () => {
     const fix = "- es: buenas días → buenos días — día is masculine | 2026-02-01 | ✗ | seen: 2026-02-01\n";
     const seed = "- es: buenos días — good morning | 2026-01-01 | seen: 2026-01-01\n" + fix;
-    const hint = '  also: correction "es: buenas días → buenos días" ends in this term; name it that way to reach it';
+    const hint = '; correction "es: buenas días → buenos días" ends in this term: name it that way to reach it';
     for (const args of [["--seen", "buenos días"], ["--mark", "es: buenos días"], ["--tag", "buenos días", "greetings"]]) {
       const c = fixture(seed);
       const said: string[] = [];
       main(args, c, s => void said.push(s));
-      expect(said.at(-1)).toBe(hint);
+      expect(said.at(-1)).toEndWith(hint);
       expect(readFileSync(c.ledger, "utf8")).toContain(fix);
     }
     const c = fixture(seed.replace("2026-01-01 | seen: 2026-01-01", `2026-01-01 | seen: ${NOW}`));
     const said: string[] = [];
     main(["--seen", "buenos días"], c, s => void said.push(s)); // already current says it too
-    expect(said.at(-1)).toBe(hint);
+    expect(said.at(-1)).toEndWith(hint);
     const plain: string[] = [];
     main(["--seen", "es: buenas días → buenos días"], fixture(seed), s => void plain.push(s));
     main(["--seen", "es: buenos días"], fixture(seed.replace("- es: buenas", "- km: buenas")), s => void plain.push(s));
-    expect(plain.some(l => l.includes("also:"))).toBe(false);
+    expect(plain.some(l => l.includes("; correction"))).toBe(false);
   });
 
   // "already current" was a claim about the stamp, made by comparing bytes: a
@@ -273,8 +273,7 @@ describe("which lines a needle names", () => {
     const c = fixture(seed);
     const said: string[] = [];
     expect(main(["--seen", "la re"], c, s => said.push(s))).toBe(0);
-    expect(said[0]).toBe(`ambiguous "la re": 2 terms contain it — name one`);
-    expect(said.slice(1)).toEqual(["  near: es: la red — network", "  near: es: la redirección — a redirect"]);
+    expect(said).toEqual([`ambiguous "la re": 2 terms contain it — name one: es: la red, es: la redirección`]);
     expect(readFileSync(c.ledger, "utf8")).toBe(seed);
   });
 
@@ -307,11 +306,18 @@ describe("which lines a needle names", () => {
     const c = fixture(seed);
     const said: string[] = [];
     main(["--seen", "es: la re"], c, s => said.push(s));
-    expect(said[0]).toBe(`ambiguous "es: la re": 2 terms contain it — name one`);
+    expect(said).toEqual([`ambiguous "es: la re": 2 terms contain it — name one: es: la red, es: la redirección`]);
     const miss: string[] = [];
     main(["--seen", "es: la redx bogus"], c, s => miss.push(s));
-    expect(miss.slice(1)).toEqual(["  near: es: la red — network", "  near: es: la redirección — a redirect"]);
+    expect(miss).toEqual([`no match "es: la redx bogus" in 2 entries; near: es: la red, es: la redirección`]);
     expect(readFileSync(c.ledger, "utf8")).toBe(seed);
+  });
+
+  test("more candidates than three are counted, not dropped", () => {
+    const seed = ["uno", "dos", "tres", "cuatro"].map(w => `- es: la red ${w} — x | 2026-01-01 | seen: 2026-01-01\n`).join("");
+    const said: string[] = [];
+    main(["--seen", "la red"], fixture(seed), s => said.push(s));
+    expect(said.at(-1)).toEndWith("name one: es: la red uno, es: la red dos, es: la red tres, +1 more");
   });
 });
 
@@ -371,7 +377,7 @@ describe("language codes", () => {
     c.languages = [{ code: "pt-BR", name: "Portuguese", domains: "technical" }];
     const out: string[] = [];
     main(["--add", "pt-BR", "a rede — network"], c, l => void out.push(l));
-    expect(out).toContain("(3 entries)");
+    expect(out.at(-1)).toBe("added pt-BR: a rede (3 entries)");
     out.length = 0;
     main(["--due", "9"], c, l => void out.push(l));
     expect(out.join("\n")).toContain("pt-BR: a rede — network");
@@ -404,7 +410,7 @@ describe("--add - (batch from stdin)", () => {
     const text = readFileSync(c.ledger, "utf8");
     expect(text).toStartWith(SEED);
     expect(text.split("\n").filter(Boolean).length).toBe(4);
-    expect(out.at(-1)).toBe("(4 entries)");
+    expect(out.at(-1)).toBe("added km: ខ្សែ (khsae), km: ផ្ទះ (phteah) (4 entries)");
   });
 
   test("skips blank lines and surrounding whitespace", () => {
@@ -491,8 +497,7 @@ describe("--correct", () => {
     const c = fixture(SEED + "- es: costa → cuesta — o→ue when stressed | 2026-03-01 | ✓✗ | seen: 2026-03-01\n");
     const out: string[] = [];
     main(["--correct", "es", "costa", "cuesta", "stressed forms only"], c, s => void out.push(s));
-    expect(out[0]).toBe("dupe: costa → cuesta ×1 — ✗ again, seen kept");
-    expect(out[1]).toBe("  have: es: costa → cuesta — o→ue when stressed | 2026-03-01 | ✗✓✗ | seen: 2026-03-01");
+    expect(out).toEqual(["✗ again, seen kept: es: costa → cuesta — o→ue when stressed | 2026-03-01 | ✗✓✗ | seen: 2026-03-01"]);
     expect(readFileSync(c.ledger, "utf8")).toBe(
       SEED + "- es: costa → cuesta — o→ue when stressed | 2026-03-01 | ✗✓✗ | seen: 2026-03-01\n",
     );
@@ -506,7 +511,7 @@ describe("--tag", () => {
     expect(main(["--tag", "la red", "networking"], c, s => void out.push(s))).toBe(0);
     expect(readFileSync(c.ledger, "utf8"))
       .toContain("- es: la red — network | 2026-02-01 | ✓ | subj: networking | seen: 2026-02-01");
-    expect(out[0]).toBe('tagged "la red" -> networking');
+    expect(out).toEqual(["tagged: es: la red — network | 2026-02-01 | ✓ | subj: networking | seen: 2026-02-01"]);
   });
 
   // Retagging replaced the old subject and printed only the new line, so the loss
@@ -519,9 +524,8 @@ describe("--tag", () => {
     const again: string[] = [];
     main(["--tag", "la red", "rf, hardware", "--replace"], c, s => void again.push(s));
     expect(again).toEqual([
-      'tagged "la red" -> rf, hardware',
       "  was: networking",
-      "  now: es: la red — network | 2026-02-01 | ✓ | subj: rf, hardware | seen: 2026-02-01",
+      "tagged: es: la red — network | 2026-02-01 | ✓ | subj: rf, hardware | seen: 2026-02-01",
     ]);
   });
 
@@ -536,8 +540,8 @@ describe("--tag", () => {
     const out: string[] = [];
     expect(main(["--tag", "la red", "hardware, RF"], c, s => void out.push(s))).toBe(0);
     expect(out).toEqual([
-      'refused "la red" -> hardware, RF: would drop networking (--replace drops it)',
-      "  have: es: la red — network | 2026-02-01 | ✓ | subj: networking, rf | seen: 2026-02-01",
+      'refused "la red" -> hardware, RF: would drop networking (--replace drops it); ' +
+      "have: es: la red — network | 2026-02-01 | ✓ | subj: networking, rf | seen: 2026-02-01",
     ]);
     expect(readFileSync(c.ledger, "utf8")).toBe(before);
   });
@@ -549,8 +553,8 @@ describe("--tag", () => {
     main(["--tag", "la red", "Networking"], c, () => {});
     const out: string[] = [];
     main(["--tag", "la red", "rf, networking"], c, s => void out.push(s));
-    expect(out[0]).toBe('tagged "la red" -> rf, networking');
-    expect(out[1]).toBe("  was: Networking");
+    expect(out[0]).toBe("  was: Networking");
+    expect(out[1]).toStartWith("tagged: es: la red — network");
   });
 
   test("--replace anywhere but last is arg misuse, not a term or a subject", () => {
@@ -581,7 +585,7 @@ describe("--tag", () => {
     const out: string[] = [];
     main(["--tag", "la red", "networking"], c, () => {});
     expect(main(["--tag", "la red", "networking"], c, s => void out.push(s))).toBe(0);
-    expect(out[0]).toBe('already current: "la red" -> networking');
+    expect(out).toEqual(["already current: es: la red — network | 2026-02-01 | ✓ | subj: networking | seen: 2026-02-01"]);
   });
 });
 
@@ -731,7 +735,9 @@ describe("--add duplicate detection", () => {
     const c = fixture(seed);
     const out: string[] = [];
     main(["--add", "km", "អរគុណ (arkun) — thank you"], c, s => void out.push(s));
-    expect(out[0]).toBe("dupe: អរគុណ (arkun) ×1 — seen kept");
+    // Both name the stored form: a session drafted with the one it had typed (symbion 916601-1c4).
+    expect(out[0]).toBe("dupe: អរគុណ (arkun / awkun) ×1 — seen kept");
+    expect(out.at(-1)).toStartWith("not new: km: អរគុណ (arkun / awkun) — a repeat");
     expect(out[2]).toBe(`  not stamped: --seen "km: អរគុណ" if you use it, --mark if the learner did`);
     expect(readFileSync(c.ledger, "utf8")).toBe(seed);
   });
@@ -776,26 +782,25 @@ describe("--add duplicate detection", () => {
   });
 
   // Over 15 sessions read `have:` and picked no other term, and the budget added 0 (439846-e8a).
-  test("an --add with a repeat names it as not new, once, after the dupe lines", () => {
+  test("an --add with a repeat names it as not new on its last line, beside what it added", () => {
     const out: string[] = [];
     main(["--add", "es", "-"], fixture(SEED), s => void out.push(s),
       () => "la red — a network\nel hilo — thread\nla red — the net\n");
-    const notNew = out.filter(l => l.startsWith("not new:"));
-    expect(notNew).toEqual(["not new: la red, la red — a repeat spends none of the new-term budget; pick another term for each you meant as new"]);
-    expect(out.indexOf(notNew[0])).toBeGreaterThan(out.findLastIndex(l => l.startsWith("dupe:")));
+    expect(out.at(-1)).toBe("added es: el hilo (3 entries); not new: es: la red, es: la red — " +
+      "a repeat spends none of the new-term budget; pick another term for each you meant as new");
   });
 
-  test("an --add with no repeat, a correction's repeat, or no budget says nothing of it", () => {
+  test("an --add with no repeat or a correction's repeat says nothing of it; with no budget, nothing of the budget", () => {
     const say = (c: Config, args: string[]) => {
       const out: string[] = [];
       main(args, c, s => void out.push(s));
-      return out.some(l => l.startsWith("not new:"));
+      return out.filter(l => l.includes("not new:"));
     };
-    expect(say(fixture(SEED), ["--add", "es", "el hilo — thread"])).toBe(false);
+    expect(say(fixture(SEED), ["--add", "es", "el hilo — thread"])).toEqual([]);
     const c = fixture(SEED);
     main(["--correct", "es", "la rojo", "el rojo", "masculine"], c, () => {});
-    expect(say(c, ["--correct", "es", "la rojo", "el rojo", "masculine"])).toBe(false);
-    expect(say({ ...fixture(SEED), fresh: 0 }, ["--add", "es", "la red — network"])).toBe(false);
+    expect(say(c, ["--correct", "es", "la rojo", "el rojo", "masculine"])).toEqual([]);
+    expect(say({ ...fixture(SEED), fresh: 0 }, ["--add", "es", "la red — network"])).toEqual(["not new: es: la red"]);
   });
 
   // Whole-gloss containment fired on 729 of 1538 past repeat adds, nearly all rewordings.
@@ -824,7 +829,7 @@ describe("--gloss", () => {
     expect(main(["--gloss", "el rastreador", "web crawler"], c, s => void out.push(s))).toBe(0);
     const line = "es: el rastreador — tracker (follows you; GPS); web crawler | 2026-09-01 | subj: privacy | seen: 2026-09-02";
     expect(readFileSync(c.ledger, "utf8")).toBe(`${SEED}- ${line}\n`);
-    expect(out).toEqual(['glossed "el rastreador" -> web crawler', `  now: ${line}`]);
+    expect(out).toEqual([`glossed: ${line}`]);
   });
 
   test("--replace swaps the gloss and says what it replaced", () => {
@@ -832,9 +837,8 @@ describe("--gloss", () => {
     const out: string[] = [];
     main(["--gloss", "el rastreador", "crawler", "--replace"], c, s => void out.push(s));
     expect(out).toEqual([
-      'reglossed "el rastreador" -> crawler',
       "  was: tracker (follows you; GPS)",
-      "  now: es: el rastreador — crawler | 2026-09-01 | subj: privacy | seen: 2026-09-02",
+      "reglossed: es: el rastreador — crawler | 2026-09-01 | subj: privacy | seen: 2026-09-02",
     ]);
   });
 
@@ -842,7 +846,7 @@ describe("--gloss", () => {
     const c = fixture(SEED + TRACKER);
     const out: string[] = [];
     main(["--gloss", "el rastreador", "gps"], c, s => void out.push(s));
-    expect(out[0]).toBe('already current: "el rastreador" -> gps');
+    expect(out[0]).toStartWith("already current: es: el rastreador — tracker (follows you; GPS) |");
     expect(readFileSync(c.ledger, "utf8")).toBe(SEED + TRACKER);
   });
 
@@ -902,9 +906,8 @@ describe("--romanize", () => {
     const fixed = (l: string) => l.replace("(trolop mok vinh)", "(trolop mok viny)");
     expect(readFileSync(c.ledger, "utf8")).toBe(SEED + fixed(BACK) + fixed(copy));
     expect(out).toEqual([
-      'romanized "ត្រឡប់មកវិញ" -> trolop mok viny (2 lines)',
       "  was: (trolop mok vinh)",
-      `  now: ${fixed(BACK).slice(2).trimEnd()}`,
+      `romanized (2 lines): ${fixed(BACK).slice(2).trimEnd()}`,
     ]);
     // termOf keys the sidecar's dormancy count: it must not move.
     expect(parseLedger(readFileSync(c.ledger, "utf8")).map(termOf)).toEqual(parseLedger(SEED + BACK + copy).map(termOf));
@@ -926,7 +929,7 @@ describe("--romanize", () => {
       const out: string[] = [];
       main(["--romanize", "ខ្ញុំ", "khnyom"], c, s => void out.push(s));
       expect(readFileSync(c.ledger, "utf8")).toBe(`- km: ខ្ញុំ (khnyom${note}) — I/me | 2026-08-05 | ✓ | seen: 2026-09-09\n`);
-      expect(out[1]).toBe(`  was: (khnyum${note})`);
+      expect(out[0]).toBe(`  was: (khnyum${note})`);
     }
   });
 
@@ -934,7 +937,7 @@ describe("--romanize", () => {
     const c = fixture(SEED);
     const out: string[] = [];
     main(["--romanize", "ទឹក", "teuk"], c, s => void out.push(s));
-    expect(out[0]).toBe('already current: "ទឹក" -> teuk');
+    expect(out[0]).toStartWith("already current: km: ទឹក (teuk) — water |");
     expect(readFileSync(c.ledger, "utf8")).toBe(SEED);
   });
 
@@ -948,7 +951,7 @@ describe("--romanize", () => {
       const out: string[] = [];
       expect(main(["--romanize", needle, "x"], c, s => void out.push(s))).toBe(0);
       expect(out[0]).toStartWith(`refused ${JSON.stringify(needle)}`);
-      expect(out[1]).toBe(`  have: ${line.slice(2).trimEnd()}`);
+      expect(out.at(-1)).toEndWith(`; have: ${line.slice(2).trimEnd()}`);
       expect(readFileSync(c.ledger, "utf8")).toBe(SEED + line);
     }
   });
@@ -1051,7 +1054,41 @@ describe("write output carries the line it is about", () => {
     const c = fixture(SEED);
     const out: string[] = [];
     main(["--seen", "teuk"], c, s => void out.push(s));
-    expect(out).toEqual([`restamped "teuk" -> ${NOW}`, `  now: km: ទឹក (teuk) — water | 2026-01-01 | seen: ${NOW}`]);
+    expect(out).toEqual([`restamped: km: ទឹក (teuk) — water | 2026-01-01 | seen: ${NOW}`]);
+  });
+
+  // `| tail -1` cut the outcome off in 62 of 204 sessions, and four of them filed it as
+  // a bug: a refused --tag and an unchanged --seen both read `have: <line>`, and an --add
+  // read `(47 entries)` (symbion 496582-b7d, 339917-f0a, 195940-901).
+  test("the last line of every write holds its outcome and the term as stored", () => {
+    const fix = "- es: costa → cuesta — o→ue | 2026-01-01 | ✗ | seen: 2026-01-01\n";
+    const seed = "- km: ទឹក (teuk) — water | 2026-01-01 | subj: food | seen: 2026-01-01\n" +
+      `- es: hoy — today | ${NOW} | seen: ${NOW}\n` + fix + "- es: dos — two | 2026-01-01 | seen: 2026-01-01\n".repeat(2);
+    const cases: [string[], string, string][] = [
+      [["--seen", "teuk"], "restamped", "km: ទឹក (teuk)"],
+      [["--seen", "hoy"], "already current", "es: hoy"],
+      [["--mark", "teuk"], "✓", "km: ទឹក (teuk)"],
+      [["--tag", "teuk", "food, home"], "tagged", "km: ទឹក (teuk)"],
+      [["--tag", "teuk", "home"], "refused", "km: ទឹក (teuk)"],
+      [["--gloss", "teuk", "juice"], "glossed", "km: ទឹក (teuk)"],
+      [["--gloss", "teuk", "juice", "--replace"], "reglossed", "km: ទឹក (teuk)"],
+      [["--romanize", "teuk", "tuk"], "romanized", "km: ទឹក (tuk)"],
+      [["--romanize", "costa → cuesta", "x"], "refused", "es: costa → cuesta"],
+      [["--add", "es", "la red — network"], "added", "es: la red"],
+      [["--add", "es", "la red"], "added", "es: la red (6 entries"],
+      [["--add", "km", "ទឹក (tuk) — juice"], "not new", "km: ទឹក (teuk)"],
+      [["--correct", "es", "tiene", "tengo", "first person"], "added", "es: tiene → tengo"],
+      [["--correct", "es", "costa", "cuesta", "o→ue"], "✗ again", "es: costa → cuesta"],
+      [["--seen", "o"], "ambiguous", "es: hoy"],
+      [["--seen", "hoy bogus"], "no match", "es: hoy"],
+      [["--dedupe"], "merged 1 term", "5 → 4 lines"],
+    ];
+    for (const [args, outcome, term] of cases) {
+      const out: string[] = [];
+      expect(main(args, fixture(seed), s => void out.push(s))).toBe(0);
+      expect(out.at(-1)).toStartWith(outcome);
+      expect(out.at(-1)).toContain(term);
+    }
   });
 
   test("--due marks an untagged item [untagged] and brackets a tagged one's subject", () => {
@@ -1086,8 +1123,7 @@ describe("--dedupe", () => {
     expect(readFileSync(c.ledger, "utf8")).toBe(HEADER +
       "- es: el hilo — thread (of work) | 2026-08-15 | ✓✓ | subj: work, os | seen: 2026-09-24\n" +
       "- km: ទឹក (teuk) — water | 2026-01-01 | seen: 2026-01-01\n");
-    expect(out[0]).toBe("merged 1 term: 4 → 2 lines");
-    expect(out[1]).toBe("  el hilo ×3");
+    expect(out).toEqual(["  el hilo ×3", "merged 1 term: 4 → 2 lines"]);
   });
 
   // The term is `termKey`: a romanization in parentheses is not part of it, so
@@ -1119,6 +1155,6 @@ describe("--dedupe", () => {
     const c = fixture(COPIES);
     const out: string[] = [];
     main(["--add", "es", "el puerto — port"], c, s => void out.push(s));
-    expect(out.at(-1)).toBe("(5 entries, 3 terms)");
+    expect(out.at(-1)).toBe("added es: el puerto (5 entries, 3 terms)");
   });
 });

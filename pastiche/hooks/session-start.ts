@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import {
   buildContext, loadConfig, loadNotes, loadSurfaced, parseLedger, recordSurfaced, rotatedBy, untaggedCount,
-  saveSurfaced, stalest, today, type Entry,
+  saveSurfaced, stalest, stillDue, today, type Entry,
 } from "../lib/pastiche";
 
 function debugLog(line: string) {
@@ -20,7 +20,7 @@ function debugLog(line: string) {
  * Claude Code sends every hook a JSON payload on stdin. A manual run sends
  * none, and counts nothing: a count needs a session to dedupe on.
  */
-function readPayload(): { session_id?: unknown; pastiche_deferred?: unknown } {
+function readPayload(): { session_id?: unknown; pastiche_deferred?: unknown; terms?: unknown; since?: unknown } {
   try {
     return JSON.parse(readFileSync(0, "utf8")) ?? {};
   } catch {
@@ -28,10 +28,10 @@ function readPayload(): { session_id?: unknown; pastiche_deferred?: unknown } {
   }
 }
 
-/** The vocabulary prompt, and the due terms it lists as `<code>: <term>` for the mod's band. */
+/** The vocabulary prompt, the due terms it lists as `<code>: <term>` for the mod's band, and its date for `stillDue`. */
 export function buildOutput(
   pluginRoot: string, sessionId: string | null = null,
-): { context: string; terms: string[] } | null {
+): { context: string; terms: string[]; date: string } | null {
   const cfg = loadConfig();
   // The gate is configured languages, not the ledger. With nothing to teach,
   // stay silent; with something to teach but no ledger yet, teach and let the
@@ -60,6 +60,7 @@ export function buildOutput(
       cfg, due, rotated, untagged: untaggedCount(entries), surfaced, notes: loadNotes(pluginRoot, cfg), pluginRoot,
     }),
     terms: due.map(e => `${e.code}: ${e.term}`),
+    date: today(),
   };
 }
 
@@ -133,6 +134,15 @@ if (import.meta.main) {
     // vocabulary as data, `{}` with nothing to teach.
     if (process.argv.includes("--vocabulary")) {
       process.stdout.write(JSON.stringify(buildOutput(pluginRoot, sessionId) ?? {}) + "\n");
+      process.exit(0);
+    }
+    // The mod's call an hour on: which of the brief's terms the ledger says are still owed.
+    if (process.argv.includes("--still-due")) {
+      const { ledger } = loadConfig();
+      const terms = Array.isArray(payload.terms) ? payload.terms.map(String) : [];
+      const since = typeof payload.since === "string" ? payload.since : "";
+      const text = existsSync(ledger) ? readFileSync(ledger, "utf8") : "";
+      process.stdout.write(JSON.stringify({ terms: stillDue(text, terms, since) }) + "\n");
       process.exit(0);
     }
     // Set by the mod on its way down: it injects at that first prompt instead, so a

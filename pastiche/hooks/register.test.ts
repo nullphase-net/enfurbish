@@ -3,7 +3,7 @@ import type { On, RenderElement } from 'claude-code'
 
 import { NO_READER, READER_BACK, REMIND_AFTER_MS, reminder } from './register'
 
-const VOCAB = { context: 'VOCAB', terms: ['es: la red — network', 'km: ទឹក (teuk) — water'] }
+const VOCAB = { context: 'VOCAB', terms: ['es: la red — network', 'km: ទឹក (teuk) — water'], date: '2026-01-05' }
 
 const typed = { text: 'hi', wait: false, origin: { kind: 'composer' } } as const
 const phone = { text: 'hi', wait: false, origin: { kind: 'bridge' } } as const
@@ -21,9 +21,13 @@ const BAND = {
   },
 } as const
 
-// Beneath the mod: the engine's own answers, and a fake of the child it runs.
-function engine(on: On, child: { exitCode: number; out: unknown } = { exitCode: 0, out: VOCAB }) {
+type Child = { exitCode: number; out: unknown }
+
+// Beneath the mod: the engine's own answers, and fakes of the two children it runs:
+// `child` answers the brief, `ledger` the hourly question of what is still owed.
+function engine(on: On, child: Child = { exitCode: 0, out: VOCAB }, ledger: Child = { exitCode: 0, out: { terms: VOCAB.terms } }) {
   const runs: (readonly string[])[] = []
+  const asked: unknown[] = []
   const contexts: (readonly string[] | undefined)[] = []
   const flags: unknown[] = []
   const clock = mock.clock(on)
@@ -32,10 +36,13 @@ function engine(on: On, child: { exitCode: number; out: unknown } = { exitCode: 
     return {}
   })
   on('process.run', async ($, e) => {
-    runs.push(e.argv)
+    const isAsk = e.argv.at(-1) === '--still-due'
+    if (isAsk) asked.push(JSON.parse(e.init?.stdin as string))
+    else runs.push(e.argv)
+    const { exitCode, out } = isAsk ? ledger : child
     return {
       value: {
-        exitCode: child.exitCode, stdout: JSON.stringify(child.out), stderr: '',
+        exitCode, stdout: JSON.stringify(out), stderr: '',
         isStdoutTruncated: false, isStderrTruncated: false,
       },
     }
@@ -49,7 +56,7 @@ function engine(on: On, child: { exitCode: number; out: unknown } = { exitCode: 
     const { Text } = $.ui.resolve(e)
     return h(Text, {}, 'engine') as RenderElement
   })
-  return { runs, contexts, flags, clock }
+  return { runs, asked, contexts, flags, clock }
 }
 
 test('SessionStart tells the settings hook beneath to leave the vocabulary to the mod', async ($, on) => {
@@ -148,9 +155,9 @@ test('a compaction after a no-reader line owes the full vocabulary, not the lift
 const MIN = 60_000
 const REMIND = reminder(VOCAB.terms)
 
-test('a typed prompt an hour after the last pastiche line names the due terms, once an hour', async ($, on) => {
-  const { runs, contexts, clock } = engine(on)
-  expect(REMIND).toContain('Due at this session\'s brief: es: la red, km: ទឹក (teuk). ')
+test('a typed prompt an hour after the last pastiche line names the terms still due, once an hour', async ($, on) => {
+  const { runs, asked, contexts, clock } = engine(on)
+  expect(REMIND).toContain('Still due, by the ledger: es: la red, km: ទឹក (teuk). ')
   await $.classic.SessionStart({ source: 'startup' })
   await $.prompt.submit(typed)
   await clock.advance(REMIND_AFTER_MS - MIN)
@@ -163,6 +170,42 @@ test('a typed prompt an hour after the last pastiche line names the due terms, o
   await $.prompt.submit(typed)
   expect(contexts).toEqual([['VOCAB'], undefined, [REMIND], undefined, [REMIND]])
   expect(runs.length).toBe(1)
+  const ask = { terms: VOCAB.terms, since: VOCAB.date }
+  expect(asked).toEqual([ask, ask])
+})
+
+// The reminder named the brief's list as it stood, so 107 of 149 named a term the session
+// had used since (symbion 896021-8b3).
+test('the reminder names what the ledger still owes, not what the brief listed', async ($, on) => {
+  const ledger = { exitCode: 0, out: { terms: VOCAB.terms.slice(1) } }
+  const { contexts, clock } = engine(on, undefined, ledger)
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await clock.advance(REMIND_AFTER_MS)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], [reminder(VOCAB.terms.slice(1))]])
+})
+
+test('with every term used there is no reminder, and the ledger is asked once an hour', async ($, on) => {
+  const { asked, contexts, clock } = engine(on, undefined, { exitCode: 0, out: { terms: [] } })
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await clock.advance(REMIND_AFTER_MS)
+  await $.prompt.submit(typed)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], undefined, undefined])
+  expect(asked.length).toBe(1)
+})
+
+test('a failed look at the ledger reminds of nothing, and the next typed prompt asks again', async ($, on) => {
+  const { asked, contexts, clock } = engine(on, undefined, { exitCode: 1, out: '' })
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.prompt.submit(typed)
+  await clock.advance(REMIND_AFTER_MS)
+  await $.prompt.submit(typed)
+  await $.prompt.submit(typed)
+  expect(contexts).toEqual([['VOCAB'], undefined, undefined])
+  expect(asked.length).toBe(2)
 })
 
 test('only a reader is reminded, and a lifted no-reader line restarts the hour', async ($, on) => {

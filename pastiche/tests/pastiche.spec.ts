@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildContext, DORMANT_AFTER, formatCorrection, formatEntry, loadConfig, loadNotes, mark,
-  loadSurfaced, parseLedger, recordSurfaced, restamp, stalest, tag, termOf, today, untaggedCount,
+  loadSurfaced, parseLedger, recordSurfaced, restamp, stalest, stillDue, tag, termOf, today, untaggedCount,
   type Entry, type Surfaced,
 } from "../lib/pastiche";
 
@@ -22,6 +22,34 @@ Prose in the header is ignored — only lines starting with a code are entries.
 function freshDir(): string {
   return mkdtempSync(join(tmpdir(), "pastiche-test-"));
 }
+
+// What the hourly reminder names: 107 of 149 named a term already used (symbion 896021-8b3).
+describe("stillDue", () => {
+  const BRIEF = ["km: ទឹក (teuk) — water", "es: la red — network", "es: el puerto — port"];
+
+  test("drops a term stamped on the brief's date or later, keeps the rest in the brief's order", () => {
+    expect(stillDue(LEDGER, BRIEF, "2026-03-01")).toEqual(BRIEF.slice(1));
+    expect(stillDue(LEDGER, BRIEF, "2026-03-02")).toEqual(BRIEF);
+    expect(stillDue(LEDGER, BRIEF, "2026-02-02")).toEqual([BRIEF[1]]); // el puerto has no seen: its introduce date stands
+  });
+
+  test("drops a term the ledger no longer holds, even where another term contains it", () => {
+    const reset = "- es: la red interna — LAN | 2026-01-01 | seen: 2026-01-01\n- km: la red — x | 2026-01-01 | seen: 2026-01-01\n";
+    expect(stillDue(reset, ["es: la red — network"], "2026-03-01")).toEqual([]);
+    expect(stillDue("", BRIEF, "2026-03-01")).toEqual([]);
+  });
+
+  test("a stamp on any copy counts, and the name is the ledger's own", () => {
+    const copies = "- km: អរគុណ (arkun) — thanks | 2026-01-01 | seen: 2026-01-01\n- km: អរគុណ (awkun) — thanks | 2026-01-01 | seen: 2026-01-09\n";
+    expect(stillDue(copies, ["km: អរគុណ (orkun) — thanks"], "2026-01-05")).toEqual([]);
+    expect(stillDue(copies, ["km: អរគុណ (orkun) — thanks"], "2026-02-01")).toEqual(["km: អរគុណ (arkun) — thanks"]);
+  });
+
+  // A mod updated mid-session holds terms and no date.
+  test("with no date only the missing are dropped", () => {
+    expect(stillDue(LEDGER, [...BRIEF, "es: la nube — cloud"], "")).toEqual(BRIEF);
+  });
+});
 
 describe("parseLedger", () => {
   test("pulls code, term, dates; ignores prose", () => {
@@ -317,6 +345,7 @@ describe("buildContext", () => {
     const on = buildContext({ cfg, due: [], notes: "", pluginRoot: "/p" });
     expect(on).toContain("Run --add on a term before you teach it");
     expect(on).toContain("spent none of this budget, so pick another");
+    expect(on).toContain("A `not new:` answer"); // the words --add's last line starts a repeat with
     const off = buildContext({ cfg: { ...cfg, fresh: 0 }, due: [], notes: "", pluginRoot: "/p" });
     expect(off).not.toContain("before you teach it");
   });

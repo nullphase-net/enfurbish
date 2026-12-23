@@ -99,8 +99,9 @@ notification or another session's message does not count as you either. In a ses
 started and then left on a loop, each scheduled turn carries one line telling the model that
 nobody is reading and nothing should be written, and the next prompt you type carries one
 line lifting it. In a long session, a prompt you type an hour or more after the last of
-these lines carries one more, naming the due terms again, so an early brief is not lost
-under hours of work.
+these lines carries one more, naming the terms still due, so an early brief is not lost
+under hours of work. It reads the ledger first: a term used since the brief is left out, and
+with none left there is no line.
 
 It draws the due terms above the prompt, in the terminal and the desktop app, for the rest
 of the session. Collapse it with ctrl+x ctrl+a. Seeing a term there does not count as
@@ -150,8 +151,12 @@ $ printf 'la red — network\nel hilo — thread\n' | bun run lib/pastiche.ts --
 dupe: la red ×1 — seen kept
   have: es: la red — network | 2026-08-11 | seen: 2026-09-14
   not stamped: --seen "es: la red" if you use it, --mark if the learner did
-(2 entries)
+added es: el hilo (2 entries); not new: es: la red — a repeat spends none of the new-term budget; pick another term for each you meant as new
 ```
+
+The last line of every write holds its outcome and the term as the ledger stores it, so a
+call piped to `tail -1` still says what happened. Of 656 real calls, 380 kept only part of
+the output, and a refused `--tag` then read the same as a `--seen` that changed nothing.
 
 Dedupe matches on the *term* — the text before its gloss, with any parenthetical dropped — in
 the same language, so a reworded gloss or a second romanization (`អរគុណ (arkun)` beside

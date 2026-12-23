@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DORMANT_AFTER } from "../lib/pastiche";
+import { DORMANT_AFTER, today } from "../lib/pastiche";
 import { supersededNote } from "../hooks/session-start";
 
 const HOOK = join(import.meta.dir, "..", "hooks", "session-start.ts");
@@ -17,9 +17,9 @@ function freshDir(): string {
 async function runHook(
   pasticheDir: string,
   sessionId?: string,
-  { args = [] as string[], deferred = false } = {},
+  { args = [] as string[], deferred = false, extra = {} as Record<string, unknown> } = {},
 ): Promise<{ stdout: string; code: number }> {
-  const payload = { session_id: sessionId, ...(deferred ? { pastiche_deferred: true } : {}) };
+  const payload = { session_id: sessionId, ...(deferred ? { pastiche_deferred: true } : {}), ...extra };
   const proc = Bun.spawn(["bun", "run", HOOK, ...args], {
     env: { ...process.env, PASTICHE_DIR: pasticheDir, CLAUDE_PLUGIN_ROOT: ROOT },
     // Claude Code hands every hook a JSON payload on stdin; a manual run has none.
@@ -259,8 +259,22 @@ describe("session-start hook", () => {
       const out = JSON.parse((await runHook(dir, `s${i}`, { args: ["--vocabulary"] })).stdout);
       expect(out.terms).toEqual(["km: ទឹក (teuk) — water"]);
       expect(out.context.split("Due for re-surfacing")[1]).toContain("teuk");
+      expect(out.date).toBe(today()); // what the mod hands back as `since`
     }
     expect(dueOf((await runHook(dir, "next")).stdout)).not.toContain("teuk");
+  });
+
+  // The mod asks this before its hourly reminder; it is a read, so it counts no showing.
+  test("--still-due answers from the ledger as it stands, and counts nothing", async () => {
+    const dir = twoTerms();
+    const terms = ["km: ទឹក (teuk) — water", "km: ផ្ទះ (phteah) — house"];
+    const ask = async () => JSON.parse((await runHook(dir, "s0", {
+      args: ["--still-due"], extra: { terms, since: "2026-06-01" },
+    })).stdout);
+    expect(await ask()).toEqual({ terms: [terms[0]] }); // phteah was stamped on `since`
+    expect(existsSync(join(dir, "surfaced.json"))).toBe(false);
+    unlinkSync(join(dir, "ledger.md"));
+    expect(await ask()).toEqual({ terms: [] });
   });
 
   test("--vocabulary with nothing to teach answers {}", async () => {

@@ -118,6 +118,23 @@ export function stalest(entries: Entry[], n: number, surfaced: Surfaced = {}): E
     .map(x => x.e);
 }
 
+/**
+ * Which of a brief's `terms` (`<code>: <term>`) are still owed: in the ledger, and with
+ * no copy stamped on `since`, the brief's date, or later. The hourly reminder named the
+ * brief's list as it stood, and 107 of 149 to 2026-12-23 named a term the session had
+ * already used (symbion 896021-8b3); a ledger reset mid-session left it naming terms no
+ * ledger held. Matched by `termOf`, never a needle: a term the ledger dropped would
+ * else resolve to another that contains it. With no `since` only the missing are dropped.
+ */
+export function stillDue(text: string, terms: string[], since: string): string[] {
+  const entries = parseLedger(text);
+  return terms.flatMap(t => {
+    const [asked] = parseLedger(`- ${t}`);
+    const hits = entries.filter(e => asked && termOf(e) === termOf(asked));
+    return !hits.length || (since && hits.some(e => e.seen >= since)) ? [] : [`${hits[0].code}: ${hits[0].term}`];
+  });
+}
+
 /** Sessions that may show an item without using it before it rotates to the back. */
 export const DORMANT_AFTER = 3;
 
@@ -558,7 +575,7 @@ export function buildContext(opts: {
   const freshRule = cfg.fresh > 0
     ? `\nIntroduce up to ${cfg.fresh} new term${cfg.fresh === 1 ? "" : "s"} per session, drawn from what the work is
 actually about. Run --add on a term before you teach it, not after: the first
-words a session reaches for are often in the ledger already. A \`dupe:\` answer
+words a session reaches for are often in the ledger already. A \`not new:\` answer
 means the term was not new and spent none of this budget, so pick another and
 add that one. A hunch that they already have a term is no reason to withhold it:
 --add neither duplicates nor stamps a repeat, so checking one costs nothing and
@@ -756,6 +773,10 @@ export function main(
   const read = () => (existsSync(cfg.ledger) ? readFileSync(cfg.ledger, "utf8") : "");
   const usage = (): number => (process.stderr.write(`${USAGE}\n`), 2);
 
+  // Every verb ends on one line that holds its outcome and the stored term, with any
+  // detail above it. Sessions keep the end of the output: 380 of 656 calls to 2026-12-23
+  // piped to `tail` or `head`, and in 62 of 204 sessions that cut the outcome off, so a
+  // refused --tag and an unchanged --seen read as the same `have:` line (symbion 496582-b7d).
   const edit = (fn: typeof restamp, verb: string, arg = today(), was?: (line: string) => string): number => {
     const needle = args[1];
     if (!needle) return usage();
@@ -765,22 +786,19 @@ export function main(
     const hits = matchingLines(before, needle);
     if (!hits.length) {
       const entries = parseLedger(before);
-      const near = (terms: string[]) => {
-        for (const t of terms.slice(0, 3)) {
-          const e = entries.find(x => termKey(x.term) === t)!;
-          out(`  near: ${e.code}: ${e.term.slice(0, 68)}`);
-        }
-      };
+      const names = (terms: string[]) => terms.slice(0, 3).map(t => {
+        const e = entries.find(x => termKey(x.term) === t)!;
+        return `${e.code}: ${headOf(e.term)}`;
+      }).join(", ") + (terms.length > 3 ? `, +${terms.length - 3} more` : "");
       const terms = termsContaining(entries, needle);
       if (terms.length > 1) {
-        out(`ambiguous ${JSON.stringify(needle)}: ${terms.length} terms contain it — name one`);
-        return near(terms), 0;
+        return out(`ambiguous ${JSON.stringify(needle)}: ${terms.length} terms contain it — name one: ${names(terms)}`), 0;
       }
-      out(`no match ${JSON.stringify(needle)} in ${entries.length} entries`);
       // Retry on the leading token, after any code, and show what it nearly hit.
       const code = CODE.exec(`- ${needle}`)?.[0].slice(2) ?? "";
       const head = code + needle.slice(code.length).split(" ")[0];
-      return near(head === needle ? [] : termsContaining(entries, head)), 0;
+      const near = head === needle ? [] : termsContaining(entries, head);
+      return out(`no match ${JSON.stringify(needle)} in ${entries.length} entries${near.length ? `; near: ${names(near)}` : ""}`), 0;
     }
 
     const after = fn(before, needle, arg);
@@ -788,27 +806,21 @@ export function main(
     // A correction's right form is often a term of its own: `--seen "buenos días"` restamped
     // the greeting and left `buenas días → buenos días` due (symbion 749059-09b; a --tag did
     // the same, journal #d8b2c4). The arrow form is the correction's own name.
-    const also = () => {
-      for (const k of correctionsEndingIn(before, hits[0])) {
-        out(`  also: correction ${JSON.stringify(k)} ends in this term; name it that way to reach it`);
-      }
-    };
+    const also = correctionsEndingIn(before, hits[0])
+      .map(k => `; correction ${JSON.stringify(k)} ends in this term: name it that way to reach it`).join("");
     // Worded as the success it is: the state asked for is the state on disk.
     // "nothing to change" read to sessions as a failure. The line itself goes out
     // with it, whole — its stamp is at the end — so a due list that disagrees can
     // be checked against the disk. Which session wrote the stamp is not recorded.
-    if (before === after) {
-      return out(`already current: ${JSON.stringify(needle)} -> ${arg}${n}`), out(`  have: ${hits[0].slice(2)}`), also(), 0;
-    }
+    if (before === after) return out(`already current${n}: ${hits[0].slice(2)}${also}`), 0;
     writeAtomic(cfg.ledger, after);
-    // The line it landed on: a fragment that resolves to one term (`teuk`) is only
-    // checkable if the output names the term it resolved to.
-    out(`${verb} ${JSON.stringify(needle)} -> ${arg}${n}`);
     // What the write replaced, when it replaced something: a retag dropped the old
     // subject and printed only the new line (journal #3895c2).
     const prev = was?.(hits[0]);
     if (prev) out(`  was: ${prev}`);
-    return out(`  now: ${fn(hits[0], needle, arg).slice(2)}`), also(), 0;
+    // The line it landed on: a fragment that resolves to one term (`teuk`) is only
+    // checkable if the output names the term it resolved to.
+    return out(`${verb}${n}: ${fn(hits[0], needle, arg).slice(2)}${also}`), 0;
   };
 
   if (flag === "--path") return out(cfg.ledger), 0;
@@ -826,8 +838,7 @@ export function main(
     const dropped = [...new Set(hits.flatMap(l => subjectParts(parseLedger(l)[0]?.subject ?? "")))]
       .filter(p => !keep.has(p.toLowerCase()));
     if (dropped.length && args[3] !== "--replace") {
-      out(`refused ${JSON.stringify(args[1])} -> ${args[2]}: would drop ${dropped.join(", ")} (--replace drops ${dropped.length === 1 ? "it" : "them"})`);
-      return out(`  have: ${hits[0].slice(2)}`), 0;
+      return out(`refused ${JSON.stringify(args[1])} -> ${args[2]}: would drop ${dropped.join(", ")} (--replace drops ${dropped.length === 1 ? "it" : "them"}); have: ${hits[0].slice(2)}`), 0;
     }
     return edit(tag, "tagged", args[2], l => parseLedger(l)[0]?.subject ?? "");
   }
@@ -851,8 +862,7 @@ export function main(
     const before = read();
     const odd = (before ? matchingLines(before, args[1]) : []).find(l => !splitParen(parseLedger(l)[0]?.term ?? ""));
     if (odd) {
-      out(`refused ${JSON.stringify(args[1])}: a correction, or no "<term> (<form>) — <gloss>" shape to set it in`);
-      return out(`  have: ${odd.slice(2)}`), 0;
+      return out(`refused ${JSON.stringify(args[1])}: a correction, or no "<term> (<form>) — <gloss>" shape to set it in; have: ${odd.slice(2)}`), 0;
     }
     return edit(romanize, "romanized", args[2], l => splitParen(parseLedger(l)[0]?.term ?? "")?.[1].trim() ?? "");
   }
@@ -864,9 +874,8 @@ export function main(
     const n = parseLedger(text).length;
     if (!merged.length) return out(`no copies: ${n} terms, one line each`), 0;
     writeAtomic(cfg.ledger, text);
-    out(`merged ${merged.length} term${merged.length === 1 ? "" : "s"}: ${parseLedger(before).length} → ${n} lines`);
     out(`  ${merged.slice(0, 10).join(", ")}${merged.length > 10 ? `, +${merged.length - 10} more` : ""}`);
-    return 0;
+    return out(`merged ${merged.length} term${merged.length === 1 ? "" : "s"}: ${parseLedger(before).length} → ${n} lines`), 0;
   }
 
   if (flag === "--add" || flag === "--correct") {
@@ -919,6 +928,7 @@ export function main(
     const skipped: string[] = [];
     const dupes: string[] = [];
     const repeats: string[] = [];
+    let again = "";
     const date = today();
     for (const [i, b] of bodies.entries()) {
       const subj = own[i] ?? subject;
@@ -941,7 +951,7 @@ export function main(
         if (flag === "--correct") {
           const hit = new Set(hits);
           text = text.split("\n").map(l => (hit.has(l) ? markLine(l, "✗") : l)).join("\n");
-          dupes.push(`dupe: ${headOf(b)} ×${hits.length} — ✗ again, seen kept`, `  have: ${markLine(hits[0], "✗").slice(2)}`);
+          again = `✗ again, seen kept${hits.length > 1 ? ` (${hits.length} lines)` : ""}: ${markLine(hits[0], "✗").slice(2)}`;
           continue;
         }
         // The subject's new parts join the stored ones and none is dropped, as with
@@ -953,9 +963,12 @@ export function main(
         const merged = [...stored, ...gained].join(", ");
         const hit = new Set(hits);
         const after = gained.length ? text.split("\n").map(l => (hit.has(l) ? tagLine(l, merged) : l)).join("\n") : text;
+        // The stored head, not the caller's: a session drafted with the romanization it
+        // had typed, (leeng), for a term held as (leng) (symbion 916601-1c4).
+        const head = headOf(parseLedger(hits[0])[0].term);
         const note = !gained.length ? "" : stored.length ? `; subj +${gained.join(", ")}` : "; tagged";
         dupes.push(
-          `dupe: ${headOf(b)} ×${hits.length} — seen kept${note}`,
+          `dupe: ${head} ×${hits.length} — seen kept${note}`,
           // Whole: the stamp is at the end, and 305 of 668 real lines ran past a 96-char cut.
           `  have: ${(gained.length ? tagLine(hits[0], merged) : hits[0]).slice(2)}`,
           `  not stamped: --seen ${JSON.stringify(`${code}: ${termKey(b)}`)} if you use it, --mark if the learner did`,
@@ -971,7 +984,7 @@ export function main(
         if (mine.length && !hits.some(shares)) {
           dupes.push(`  gloss kept; if yours is another sense, not a rewording: --gloss ${JSON.stringify(`${code}: ${termKey(b)}`)} ${JSON.stringify(glossOf(b))}`);
         }
-        repeats.push(headOf(b));
+        repeats.push(`${code}: ${head}`);
         text = after;
         continue;
       }
@@ -987,19 +1000,18 @@ export function main(
       writeAtomic(cfg.ledger, text);
     }
     for (const l of added) out(`+ ${l}`);
-    for (const b of skipped) out(`exists: ${b}`);
     for (const d of dupes) out(d);
+    const all = parseLedger(text);
+    const terms = new Set(all.map(termOf)).size;
     // Over 15 sessions read the `have:` lines and picked no other term, so a budget of 2
-    // added 0 (symbion 439846-e8a): this line says what a repeat means for the budget.
-    if (repeats.length && cfg.fresh > 0) {
-      out(`not new: ${repeats.join(", ")} — a repeat spends none of the new-term budget; pick another term for each you meant as new`);
-    }
-    if (added.length) {
-      const all = parseLedger(text);
-      const terms = new Set(all.map(termOf)).size;
-      out(`(${all.length} entries${terms < all.length ? `, ${terms} terms` : ""})`);
-    }
-    return 0;
+    // added 0 (symbion 439846-e8a): `not new:` says what a repeat means for the budget.
+    return out([
+      added.length && `added ${added.map(l => `${code}: ${headOf(parseLedger(l)[0].term)}`).join(", ")} (${all.length} entries${terms < all.length ? `, ${terms} terms` : ""})`,
+      skipped.length && `exists: ${skipped.join(", ")}`,
+      again,
+      repeats.length && `not new: ${repeats.join(", ")}` +
+        (cfg.fresh > 0 ? " — a repeat spends none of the new-term budget; pick another term for each you meant as new" : ""),
+    ].filter(Boolean).join("; ")), 0;
   }
 
   if (flag && flag !== "--due") return usage();

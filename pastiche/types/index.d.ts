@@ -6,7 +6,10 @@ export type PasticheVocabulary = 'owed' | 'given' | 'muted' | 'none'
 
 declare module 'claude-code' {
   interface PluginState {
-    /** `shownAt`: when a prompt last carried a pastiche line a reader saw, in epoch ms; 0 before any. */
-    pastiche: { vocabulary: PasticheVocabulary; terms: readonly PasticheTerm[]; shownAt: number }
+    /**
+     * `shownAt`: when a prompt last carried a pastiche line a reader saw, in epoch ms; 0 before any.
+     * `briefedOn`: the local date of the brief `terms` came from, `YYYY-MM-DD`; "" before any.
+     */
+    pastiche: { vocabulary: PasticheVocabulary; terms: readonly PasticheTerm[]; shownAt: number; briefedOn: string }
   }
 }
