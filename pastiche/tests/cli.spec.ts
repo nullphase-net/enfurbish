@@ -337,7 +337,7 @@ describe("default and --path", () => {
   test("--due ends with how many terms are untagged", () => {
     const out: string[] = [];
     main(["--due", "1"], fixture(SEED), s => void out.push(s));
-    expect(out.at(-1)).toBe("2 of 2 terms untagged");
+    expect(out.at(-1)).toBe("2 of 2 terms untagged: km: ទឹក, es: la red");
   });
 
   test("--due with a non-numeric count is arg misuse", () => {
@@ -1128,7 +1128,7 @@ describe("write output carries the line it is about", () => {
     expect(out).toEqual([
       "2026-01-01  km: ទឹក (teuk) — water  [family]",
       "2026-02-01  es: la red — network  [untagged]",
-      "1 of 2 terms untagged",
+      "1 of 2 terms untagged: es: la red",
     ]);
   });
 });

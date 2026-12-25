@@ -67,8 +67,8 @@ seven sessions it kept re-deriving the same three — ប៉ា (dad), la tierra
 la valuación — into technical work they could never fit. The tag doesn't filter anything;
 it hands over evidence the ledger already had. An untagged line surfaces marked `[untagged]`,
 which asks the session to derive the subject and tag it. The due list, in the hook and from
-`--due`, ends with how many terms are still untagged, so a backlog can be seen and worked
-down. `--tag` on a term that already has a subject prints the one it replaced, and refuses a
+`--due`, ends with how many terms are still untagged and names the first three, so a backlog
+can be seen and worked down. `--tag` on a term that already has a subject prints the one it replaced, and refuses a
 subject that would drop one of its stored parts unless the call ends `--replace`: a session
 working from a due list snapshotted before another session's tag otherwise overwrites it
 unread. Widening a subject drops nothing and needs no flag.

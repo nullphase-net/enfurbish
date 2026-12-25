@@ -561,7 +561,7 @@ export function buildContext(opts: {
   /** The due items this session's showing rotated to the back (`rotatedBy`). */
   rotated?: Entry[];
   /** `untaggedCount` over the whole ledger; rendered only when some are untagged. */
-  untagged?: { n: number; of: number };
+  untagged?: { n: number; of: number; names: string };
   /** The sidecar `due` was sorted by, read before this showing was counted. */
   surfaced?: Surfaced;
   notes: string;
@@ -585,7 +585,7 @@ export function buildContext(opts: {
     ? `\n  still due this session, then rotates to back (shown in ${DORMANT_AFTER} sessions since last use): ` +
       rotated.map(e => `${e.code}: ${headOf(e.term)}`).join(", ")
     : "";
-  const untaggedLine = untagged?.n ? `\n  ${untagged.n} of ${untagged.of} terms untagged` : "";
+  const untaggedLine = untagged?.n ? `\n  ${untagged.n} of ${untagged.of} terms untagged: ${untagged.names}` : "";
   const freshRule = cfg.fresh > 0
     ? `\nIntroduce up to ${cfg.fresh} new term${cfg.fresh === 1 ? "" : "s"} per session, drawn from what the work is
 actually about. Run --add on a term before you teach it, not after: the first
@@ -700,12 +700,17 @@ export function termOf(e: Entry): string {
 /**
  * Terms with no `subj:` on any copy, out of all terms. Two sessions each tagged five
  * and neither could see how many remained (journal #ec85f2). Terms, not lines: 3
- * legacy groups carried the tag on an older copy only.
+ * legacy groups carried the tag on an older copy only. `names` is the first three, as
+ * `--tag` takes them: "1 of 399" alone sent the reader to the ledger to find the one.
  */
-export function untaggedCount(entries: Entry[]): { n: number; of: number } {
+export function untaggedCount(entries: Entry[]): { n: number; of: number; names: string } {
   const tagged = new Map<string, boolean>();
   for (const e of entries) tagged.set(termOf(e), (tagged.get(termOf(e)) ?? false) || !!e.subject);
-  return { n: [...tagged.values()].filter(t => !t).length, of: tagged.size };
+  const bare = [...new Set(entries.filter(e => !tagged.get(termOf(e))).map(e => `${e.code}: ${termKey(e.term)}`))];
+  return {
+    n: bare.length, of: tagged.size,
+    names: bare.slice(0, 3).join(", ") + (bare.length > 3 ? `, +${bare.length - 3} more` : ""),
+  };
 }
 
 /**
@@ -1044,7 +1049,7 @@ export function main(
   const hidden = entries.length - Math.min(n, entries.length);
   if (hidden > 0) out(`+${hidden} fresher`);
   const u = untaggedCount(entries);
-  if (u.n) out(`${u.n} of ${u.of} terms untagged`);
+  if (u.n) out(`${u.n} of ${u.of} terms untagged: ${u.names}`);
   return 0;
 }
 

@@ -283,7 +283,15 @@ test("untaggedCount counts terms, not lines, and a term is tagged if any copy is
     "- es: la red — network | 2026-02-01 | seen: 2026-02-01\n" +
     "- es: la red — the net | 2026-02-02 | subj: networking | seen: 2026-02-02\n" +
     "- km: ទឹក (teuk) — water | 2026-01-01 | seen: 2026-01-01\n");
-  expect(untaggedCount(e)).toEqual({ n: 1, of: 3 });
+  expect(untaggedCount(e)).toEqual({ n: 1, of: 3, names: "km: ទឹក" });
+});
+
+// "1 of 399 terms untagged" sent the reader to the ledger to find the one.
+test("untaggedCount names the first three terms once each, then counts the rest", () => {
+  const line = (t: string) => `- es: ${t} — x | 2026-01-01 | seen: 2026-01-01\n`;
+  const names = (...ts: string[]) => untaggedCount(parseLedger(ts.map(line).join(""))).names;
+  expect(names("a", "a", "b (note)", "c → d")).toBe("es: a, es: b, es: c → d");
+  expect(names("a", "b", "c", "d", "e")).toBe("es: a, es: b, es: c, +2 more");
 });
 
 describe("buildContext", () => {
@@ -306,9 +314,9 @@ describe("buildContext", () => {
 
   test("says how many terms are untagged under the due list, and nothing when none are", () => {
     const due = stalest(parseLedger(LEDGER), 2);
-    const some = buildContext({ cfg, due, untagged: { n: 3, of: 5 }, notes: "", pluginRoot: "/p" });
-    expect(some.split("Due for re-surfacing")[1]).toContain("3 of 5 terms untagged");
-    const none = buildContext({ cfg, due, untagged: { n: 0, of: 5 }, notes: "", pluginRoot: "/p" });
+    const some = buildContext({ cfg, due, untagged: { n: 3, of: 5, names: "es: a, es: b, es: c" }, notes: "", pluginRoot: "/p" });
+    expect(some.split("Due for re-surfacing")[1]).toContain("3 of 5 terms untagged: es: a, es: b, es: c\n");
+    const none = buildContext({ cfg, due, untagged: { n: 0, of: 5, names: "" }, notes: "", pluginRoot: "/p" });
     expect(none).not.toContain("terms untagged");
   });
 
