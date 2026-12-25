@@ -42,14 +42,14 @@ Affirm: instruction files in scope:
 
 ### `/affirm`
 
-Read-only. A head line with the count and what needs attention, then one line per file with the banner's markers. An affirmed file is a single line, annotated with the file that `@import`ed it and its scope (`global`, `ancestor`, `out-of-tree`) where those apply. A new, changed or unreadable file expands to its status, modification time and git info (last commit author + date, and whether there are uncommitted local changes), and the `/affirm -a` hint appears only when something is new or changed:
+Read-only. A head line with the count and what needs attention, then one line per file with the banner's markers. An affirmed file is a single line, annotated with the file that `@import`ed it and its scope (`global`, `ancestor`, `out-of-tree`) where those apply. A new, changed or unreadable file expands to its status, modification time and git info (last commit author + date, whether there are uncommitted local changes, or that the file is untracked or gitignored), and the `/affirm -a` hint appears only when something is new or changed:
 
 ```
 2 instruction files in /path/to/project · 1 changed
   ✧ CLAUDE.md
     status:   CHANGED (hash mismatch)
     modified: 2026-09-26T19:25:58Z
-    git:      untracked
+    git:      untracked (gitignored)
   ✓ ~/.claude/CLAUDE.md (global)
 Run /affirm -a to record current hashes.
 ```

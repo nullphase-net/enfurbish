@@ -16,13 +16,15 @@ export type GitInfo = {
   /** A call past the repo check failed, so a null `lastCommit` or a false `dirty`
    *  is not an answer. Unset means every call answered. */
   unknown?: true;
+  /** Untracked and gitignored: git reports no change to it, ever. */
+  ignored?: true;
 };
 
 /**
  * Every git call in this plugin routes through here, so one bound covers all of
- * them — three per NEW/CHANGED file, from a SessionStart hook that must not
- * block the session. It was the last uncapped git subprocess in the stack;
- * `continuity`'s `commitsSince` (2000ms) and `gitignore` (5000ms) already had
+ * them — three per NEW/CHANGED file, six when git shows nothing for it, from a
+ * SessionStart hook that must not block the session. It was the last uncapped git
+ * subprocess in the stack; `continuity`'s `commitsSince` (2000ms) and `gitignore` (5000ms) already had
  * theirs, and "hooks never block the session" rested on this one line.
  *
  * A timeout kills the child and leaves `status` null, which maps to -1: a code
@@ -56,9 +58,17 @@ export function getGitInfo(projectDir: string, filePath: string): GitInfo {
   const status = git(projectDir, ["status", "--porcelain", "--", filePath]);
   const dirty = status.code === 0 && status.stdout.trim().length > 0;
 
+  // Status prints nothing for a gitignored file, so no commit and no change is not
+  // yet an answer: that file read as plain "untracked".
+  const vis = lastCommit || dirty ? null : gitVisibility(projectDir, filePath);
+
   // A failed log rendered as "untracked" and a failed status as clean.
-  const unknown = log.code !== 0 || status.code !== 0;
-  return { inRepo, lastCommit, dirty, ...(unknown ? { unknown: true as const } : {}) };
+  const unknown = log.code !== 0 || status.code !== 0 || vis === "unknown";
+  return {
+    inRepo, lastCommit, dirty,
+    ...(unknown ? { unknown: true as const } : {}),
+    ...(vis === "ignored" ? { ignored: true as const } : {}),
+  };
 }
 
 /**

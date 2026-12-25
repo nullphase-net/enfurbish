@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, writeFileSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,6 +91,16 @@ test("getGitInfo marks a failed git log unknown, not untracked", () => {
   expect(info.unknown).toBe(true);
 });
 
+// check-ignore exits 128 for a path through a symlink, where log and status exit 0
+// and print nothing.
+test("getGitInfo marks a failed ignore check unknown, not untracked", () => {
+  const { dir } = committed("file-meta-badignore-");
+  mkdirSync(join(dir, "real"));
+  writeFileSync(join(dir, "real", "y.md"), "x");
+  symlinkSync("real", join(dir, "link"));
+  expect(getGitInfo(dir, join(dir, "link", "y.md"))).toEqual({ inRepo: true, lastCommit: null, dirty: false, unknown: true });
+});
+
 test("getGitInfo leaves unknown unset when every call answered", () => {
   const { dir, f } = committed("file-meta-ok-");
   expect(getGitInfo(dir, f).unknown).toBeUndefined();
@@ -101,6 +111,19 @@ test("commitsTouching returns null when git log fails, which is not []", () => {
   expect(commitsTouching(dir, f, "2020-01-01T00:00:00Z")).toEqual(["init"]);
   writeFileSync(join(dir, ".git", "refs", "heads", "main"), "1234567890123456789012345678901234567890\n");
   expect(commitsTouching(dir, f, "2020-01-01T00:00:00Z")).toBeNull();
+});
+
+// Status prints nothing for an ignored file, so it read as a plain untracked one.
+test("getGitInfo marks a gitignored file ignored, and only that file", () => {
+  const { dir, f } = committed("file-meta-ignored-");
+  writeFileSync(join(dir, ".gitignore"), "ignored.md\n");
+  for (const name of ["ignored.md", "untracked.md"]) writeFileSync(join(dir, name), "x");
+  expect(getGitInfo(dir, join(dir, "ignored.md"))).toEqual({ inRepo: true, lastCommit: null, dirty: false, ignored: true });
+  expect(getGitInfo(dir, join(dir, "untracked.md")).ignored).toBeUndefined();
+  expect(getGitInfo(dir, f).ignored).toBeUndefined();
+  // Under this setting status prints nothing for an untracked file either.
+  spawnSync("git", ["config", "status.showUntrackedFiles", "no"], { cwd: dir });
+  expect(getGitInfo(dir, join(dir, "untracked.md"))).toEqual({ inRepo: true, lastCommit: null, dirty: false });
 });
 
 test("getGitInfo returns lastCommit=null for untracked file in a repo", () => {

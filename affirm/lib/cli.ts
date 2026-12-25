@@ -37,6 +37,7 @@ function fmtTs(ms: number): string {
 function fmtGit(info: GitInfo): string | null {
   if (!info.inRepo) return null;
   if (!info.lastCommit) {
+    if (info.ignored) return "untracked (gitignored)"; // before unknown: git log fails in a repo with no commits
     if (info.unknown) return "git state unknown";
     return info.dirty ? "untracked (uncommitted)" : "untracked";
   }

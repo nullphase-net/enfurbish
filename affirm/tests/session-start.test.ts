@@ -51,6 +51,21 @@ test("buildBanner shows modified + git detail for CHANGED files", () => {
   expect(msg).toContain("2026-01-01");
 });
 
+// `unknown` beside it is a repo with no commits yet, where git log fails.
+test("buildBanner labels a gitignored file, which is not a plain untracked one", () => {
+  const f = "/proj/CLAUDE.md";
+  const detail = (git: Partial<FileMeta["git"]>) => buildBanner({
+    projectDir: "/proj",
+    classification: { approved: [], added: [], changed: [f] },
+    meta: { [f]: fileMeta({ mtimeMs: 0, git: { inRepo: true, lastCommit: null, dirty: false, ...git } }) },
+    deep: [],
+    now: 3 * 86400_000,
+  }).split("\n")[2];
+  expect(detail({ ignored: true })).toBe("      modified 3d ago · untracked (gitignored)");
+  expect(detail({ ignored: true, unknown: true })).toBe("      modified 3d ago · untracked (gitignored)");
+  expect(detail({ dirty: true })).toBe("      modified 3d ago · untracked (uncommitted)");
+});
+
 test("buildBanner keeps affirmed files terse (no detail line)", () => {
   const f = "/proj/CLAUDE.md";
   const msg = buildBanner({

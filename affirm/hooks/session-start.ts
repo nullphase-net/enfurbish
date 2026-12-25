@@ -46,6 +46,7 @@ function annot(projectDir: string, m: FileMeta | undefined): string {
 function gitDetail(git: GitInfo): string {
   if (!git.inRepo) return "";
   if (!git.lastCommit) {
+    if (git.ignored) return " · untracked (gitignored)"; // before unknown: git log fails in a repo with no commits
     if (git.unknown) return " · git state unknown";
     return git.dirty ? " · untracked (uncommitted)" : " · untracked";
   }

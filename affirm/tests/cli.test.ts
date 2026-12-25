@@ -400,6 +400,22 @@ test("--since says a gitignored file is invisible to git, not that it has no com
   expect(line).not.toContain("no commits in window");
 });
 
+test("bare invocation labels a gitignored file, which is not a plain untracked one", () => {
+  const { dir, hashPath } = projectWithClaudeMd("# rules\n");
+  gitInit(dir);
+  const git = () => {
+    const io = collect();
+    runCli([], opts(dir, hashPath, io));
+    return io.out.find((l) => l.includes("git:"));
+  };
+  writeFileSync(join(dir, ".gitignore"), "CLAUDE.md\n");
+  expect(git()).toBe("    git:      untracked (gitignored)"); // no commits yet: git log fails
+  spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "seed"], { cwd: dir });
+  expect(git()).toBe("    git:      untracked (gitignored)");
+  writeFileSync(join(dir, ".gitignore"), "");
+  expect(git()).toBe("    git:      untracked (uncommitted)");
+});
+
 test("--since says an untracked file is invisible to git", () => {
   const { dir, hashPath } = projectWithClaudeMd("# rules\n");
   gitInit(dir);
