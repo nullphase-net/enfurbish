@@ -21,7 +21,8 @@ async function runHook(
 ): Promise<{ stdout: string; code: number }> {
   const payload = { session_id: sessionId, ...(deferred ? { pastiche_deferred: true } : {}), ...extra };
   const proc = Bun.spawn(["bun", "run", HOOK, ...args], {
-    env: { ...process.env, PASTICHE_DIR: pasticheDir, CLAUDE_PLUGIN_ROOT: ROOT },
+    // `bun test` runs in UTC and a child does not: past UTC midnight their `today()` differ.
+    env: { ...process.env, TZ: "UTC", PASTICHE_DIR: pasticheDir, CLAUDE_PLUGIN_ROOT: ROOT },
     // Claude Code hands every hook a JSON payload on stdin; a manual run has none.
     stdin: sessionId === undefined ? "ignore" : new Blob([JSON.stringify(payload)]),
     stdout: "pipe",
