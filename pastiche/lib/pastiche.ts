@@ -365,10 +365,12 @@ export function romanize(text: string, needle: string, form: string): string {
  * A gloss's senses, for telling a second sense from a rewording: lowercased, parentheticals
  * dropped, split at `;` `,` `/` and " or ", a leading article cut. Each part earned its
  * place on the 1538-add replay: without the article cut 57 fired, without the split 246,
- * keeping parentheticals 346; cutting a leading "also" changed nothing.
+ * keeping parentheticals 346; cutting a leading "also" changed nothing. A `lit. '…'` part
+ * goes too, up to its `;` since the quote may hold commas: it is no sense, and "lit. 'the
+ * rounding'" beside "fillet" hid the hint from an --add of "rounding".
  */
 function senses(gloss: string): string[] {
-  return gloss.toLowerCase().replace(/\([^)]*\)/g, "").split(/[;,/]| or /)
+  return gloss.toLowerCase().replace(/\([^)]*\)/g, "").replace(/\blit\.[^;]*/g, "").split(/[;,/]| or /)
     .map(s => s.trim().replace(/^(the|a|an|to) /, "")).filter(Boolean);
 }
 

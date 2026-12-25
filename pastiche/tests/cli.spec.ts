@@ -781,6 +781,19 @@ describe("--add duplicate detection", () => {
     }
   });
 
+  test("a word only in the stored gloss's lit. part is not a shared sense", () => {
+    const cases: [string, string][] = [
+      ["el redondeo — fillet (a CAD round); lit. 'the rounding'", "rounding (of a number)"],
+      ["al pan, pan — lit. 'to bread, bread, and to wine, wine'; call a thing by its name", "wine"],
+    ];
+    for (const [stored, sense] of cases) {
+      const term = stored.split(" — ")[0];
+      const out: string[] = [];
+      main(["--add", "es", `${term} — ${sense}`], fixture(`- es: ${stored} | 2026-02-01 | seen: 2026-02-01\n`), s => void out.push(s));
+      expect(out).toContain(`  gloss kept; if yours is another sense, not a rewording: --gloss "es: ${term}" ${JSON.stringify(sense)}`);
+    }
+  });
+
   // Over 15 sessions read `have:` and picked no other term, and the budget added 0 (439846-e8a).
   test("an --add with a repeat names it as not new on its last line, beside what it added", () => {
     const out: string[] = [];
@@ -811,6 +824,8 @@ describe("--add duplicate detection", () => {
       [SEED, "la red — net, fishing net"],
       [SEED, "la red"],
       ["- es: la cola — the queue | 2026-02-01 | seen: 2026-02-01\n", "la cola — queue of jobs"],
+      ["- es: el lanzamiento — lit. 'the throwing'; release | 2026-02-01 | seen: 2026-02-01\n", "el lanzamiento — the release"],
+      ["- es: partir — to split. Also to leave | 2026-02-01 | seen: 2026-02-01\n", "partir — to leave"],
     ];
     for (const [seed, body] of cases) {
       const out: string[] = [];
