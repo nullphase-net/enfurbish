@@ -21,7 +21,7 @@ Affirm: instruction files in scope:
   ✦ .claude/rules/style.md  [NEW — unaffirmed]
       modified 3d ago
   ✧ .claude/rules/security.md ← @from CLAUDE.md  [CHANGED — unaffirmed]
-      modified 12m ago · Alice, 2026-06-20T09:12:00-05:00 (uncommitted)
+      modified 12m ago · last commit Alice, 2026-06-20T09:12:00-05:00 (uncommitted local changes)
   ✧ ~/.claude/CLAUDE.md (global)  [CHANGED — unaffirmed]
       modified 40m ago · untracked (uncommitted)
 

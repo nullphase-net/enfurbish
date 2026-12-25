@@ -50,9 +50,10 @@ function gitDetail(git: GitInfo): string {
     if (git.unknown) return " · git state unknown";
     return git.dirty ? " · untracked (uncommitted)" : " · untracked";
   }
-  const base = ` · ${git.lastCommit.author}, ${git.lastCommit.date}`;
+  // Labelled: bare, they read as who made the change and when (three sessions stopped on it).
+  const base = ` · last commit ${git.lastCommit.author}, ${git.lastCommit.date}`;
   if (git.unknown) return `${base} (working tree state unknown)`;
-  return git.dirty ? `${base} (uncommitted)` : base;
+  return git.dirty ? `${base} (uncommitted local changes)` : base;
 }
 
 // Only NEW/CHANGED files get a detail line — that's where mtime+git inform the trust call.

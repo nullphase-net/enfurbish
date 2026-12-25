@@ -51,6 +51,20 @@ test("buildBanner shows modified + git detail for CHANGED files", () => {
   expect(msg).toContain("2026-01-01");
 });
 
+// Bare, the last commit's author and date read as those of the change.
+test("buildBanner says the author and date are the last commit's, not the change's", () => {
+  const f = "/proj/CLAUDE.md";
+  const detail = (dirty: boolean) => buildBanner({
+    projectDir: "/proj",
+    classification: { approved: [], added: [], changed: [f] },
+    meta: { [f]: fileMeta({ mtimeMs: 0, git: { inRepo: true, lastCommit: { author: "Eve", date: "2026-01-01T00:00:00Z" }, dirty } }) },
+    deep: [],
+    now: 10_000,
+  }).split("\n")[2];
+  expect(detail(false)).toBe("      modified 10s ago · last commit Eve, 2026-01-01T00:00:00Z");
+  expect(detail(true)).toBe("      modified 10s ago · last commit Eve, 2026-01-01T00:00:00Z (uncommitted local changes)");
+});
+
 // `unknown` beside it is a repo with no commits yet, where git log fails.
 test("buildBanner labels a gitignored file, which is not a plain untracked one", () => {
   const f = "/proj/CLAUDE.md";
