@@ -168,7 +168,8 @@ a dupe was restamped, and that sent due terms to the back unused: one session's 
 five dupes. The `×N` says how many copies there are, and the report names the `--seen` (or
 `--mark`) to run if the session uses the term anyway. A subject passed with the
 repeat tags an untagged term (`; tagged`) and adds its new parts to a tagged one (`; subj
-+dataviz`), never dropping a stored part; `--tag --replace` is how a subject narrows. The
++dataviz`), never dropping a stored part; `--tag --replace` is how a subject narrows. A part
+that differs from a stored one only in case, a hyphen or a plural `s` is not new. The
 gloss stays as stored, because a reworded gloss is not a new meaning and nothing but the
 session can tell the two apart. When the repeat's gloss differs from the stored one, the
 dupe line names the `--gloss` call that would add it as a second sense. The romanization stays

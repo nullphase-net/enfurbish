@@ -385,6 +385,17 @@ export function subjectParts(subject: string): string[] {
   return subject.split(",").map(s => s.trim()).filter(Boolean);
 }
 
+/**
+ * What makes two subject parts one on a repeat `--add`: case, a hyphen or underscore for a
+ * space, a plural `s`. `la cola` held `queues` and gained `queue`. Replaying the past
+ * repeats folds 14 parts, each a true near form. Three letters before the `s`, so `c` and
+ * `cs`, or `io` and `ios`, stay two.
+ * shortcut: no `-es` or `-ies` plural, since none of the 14 needed one; add it when one does.
+ */
+function partKey(part: string): string {
+  return part.toLowerCase().replace(/[-_\s]+/g, " ").replace(/(?<=...)s$/, "");
+}
+
 function tagLine(l: string, subject: string): string {
   if (SUBJ.test(l)) return l.replace(SUBJ, `subj: ${subject}`);
   if (!SEEN.test(l)) return `${l} | subj: ${subject}`;
@@ -960,8 +971,8 @@ export function main(
         // --tag short of --replace. Keeping the stored subject whole lost the sense a
         // session used: `el eje` kept geometry and dropped dataviz.
         const stored = [...new Set(hits.flatMap(l => subjectParts(SUBJ.exec(l)?.[1] ?? "")))];
-        const known = new Set(stored.map(p => p.toLowerCase()));
-        const gained = subjectParts(subj ?? "").filter(p => !known.has(p.toLowerCase()));
+        const known = new Set(stored.map(partKey));
+        const gained = subjectParts(subj ?? "").filter(p => !known.has(partKey(p)));
         const merged = [...stored, ...gained].join(", ");
         const hit = new Set(hits);
         const after = gained.length ? text.split("\n").map(l => (hit.has(l) ? tagLine(l, merged) : l)).join("\n") : text;

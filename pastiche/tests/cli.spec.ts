@@ -679,6 +679,20 @@ describe("--add with a subject", () => {
     expect(same[0]).toBe("dupe: el umbral ×3 — seen kept");
     expect(readFileSync(c2.ledger, "utf8")).toBe(seed);
   });
+
+  // `queues` gained `queue`, and `3d-printing` gained `3d printing`: two tags for one subject.
+  test("a repeat's near form of a stored part is not a new part", () => {
+    const gains = (stored: string, given: string) => {
+      const c = fixture(`- es: la cola — queue | 2026-02-01 | subj: ${stored} | seen: 2026-02-01\n`);
+      main(["--add", "es", "la cola — queue", given], c, () => {});
+      return parseLedger(readFileSync(c.ledger, "utf8"))[0].subject;
+    };
+    expect(gains("queues, downloads", "software, queue")).toBe("queues, downloads, software");
+    expect(gains("signal", "signals")).toBe("signal");
+    expect(gains("cad, 3d-printing", "3D printing, code_quality")).toBe("cad, 3d-printing, code_quality");
+    expect(gains("code quality", "code_quality")).toBe("code quality");
+    expect(gains("c", "cs")).toBe("c, cs");
+  });
 });
 
 describe("--add duplicate detection", () => {
