@@ -580,8 +580,9 @@ export function buildContext(opts: {
       }).join("\n")
     : "  (nothing due yet — the ledger is empty or not created; the first terms you\n" +
       "   introduce start it)";
+  // "rotated to back", under a list still headed by the item, left a session unsure whether to use it.
   const rotatedLine = rotated.length
-    ? `\n  rotated to back (shown in ${DORMANT_AFTER} sessions since last use): ` +
+    ? `\n  still due this session, then rotates to back (shown in ${DORMANT_AFTER} sessions since last use): ` +
       rotated.map(e => `${e.code}: ${headOf(e.term)}`).join(", ")
     : "";
   const untaggedLine = untagged?.n ? `\n  ${untagged.n} of ${untagged.of} terms untagged` : "";

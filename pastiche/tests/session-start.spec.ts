@@ -226,8 +226,8 @@ describe("session-start hook", () => {
     const said: string[] = [];
     for (const id of runs) said.push(dueOf((await runHook(dir, id)).stdout));
     const at = runs.length - 2; // the last of ids: its showing is the one that rotates teuk
-    said.forEach((due, i) => expect(due.includes("rotated to back")).toBe(i === at));
-    expect(said[at]).toContain(`rotated to back (shown in ${DORMANT_AFTER} sessions since last use): km: ទឹក (teuk)`);
+    said.forEach((due, i) => expect(due.includes("rotates to back")).toBe(i === at));
+    expect(said[at]).toContain(`still due this session, then rotates to back (shown in ${DORMANT_AFTER} sessions since last use): km: ទឹក (teuk)`);
   });
 
   // The date is the sort key the list was built on: the sidecar after this showing's
@@ -238,7 +238,7 @@ describe("session-start hook", () => {
     writeFileSync(join(dir, "surfaced.json"), JSON.stringify({ "km\tទឹក": { at: "2026-03-01", sessions: prior } }));
     const due = dueOf((await runHook(dir, "last")).stdout);
     expect(due).toContain("ទឹក (teuk) — water  [untagged]  [last used 2026-01-01, rotated 2026-03-01]");
-    expect(due).toContain("rotated to back"); // this showing did rotate it
+    expect(due).toContain("rotates to back"); // this showing did rotate it
   });
 
   // The mod sets the flag at SessionStart and injects at the first prompt that is

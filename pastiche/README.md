@@ -79,7 +79,8 @@ moves to the back on its own, dated that day, and comes back once everything els
 past it. Without that, the few items no session had an opening for held the head of the due
 list for three weeks. The hook keeps the count in `surfaced.json` beside your config, per term (a new gloss keeps it),
 one entry per session, so re-injecting after a compaction counts once, and it says
-`rotated to back` under the due list in the session that rotates an item. The list sorts by
+`still due this session, then rotates to back` under the due list in the session that rotates
+an item. The list sorts by
 that date, so an item rotated this way prints it beside its last use: `[last used
 2026-09-16, rotated 2026-11-02]`. There are no intervals and no ease factors.
 
